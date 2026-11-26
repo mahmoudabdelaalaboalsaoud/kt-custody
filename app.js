@@ -1,0 +1,672 @@
+// عهدة كيم تيك — تطبيق مصاريف العهدة
+import { configured, api } from './fb.js';
+
+const APP_V = '1.0.0';
+
+/* ============ أدوات صغيرة ============ */
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const pad = n => String(n).padStart(2, '0');
+const today = () => { const d = new Date(); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
+const round2 = n => Math.round((Number(n) || 0) * 100) / 100;
+const fmt = n => round2(n).toLocaleString('en-US', { maximumFractionDigits: 2 });
+const N = n => `<span class="n">${fmt(n)}</span>`;
+const dmy = s => { if (!s) return '—'; const [y, m, d] = s.split('-'); return `${d}/${m}/${y}`; };
+const dm = s => { if (!s) return ''; const [, m, d] = s.split('-'); return `${d}/${m}`; };
+const dmyTs = ts => { const d = new Date(ts || Date.now()); return `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()}`; };
+const pad4 = n => String(n).padStart(4, '0');
+const dayLabel = s => {
+  const [y, m, d] = s.split('-').map(Number);
+  const t = new Date(y, m - 1, d).toLocaleDateString('ar-EG-u-nu-latn', { weekday: 'long', day: 'numeric', month: 'long' });
+  return s === today() ? `اليوم · ${t}` : t;
+};
+function parseNum(v) {
+  let s = String(v ?? '').replace(/[٠-٩۰-۹]/g, d => {
+    const i = '٠١٢٣٤٥٦٧٨٩'.indexOf(d);
+    return i >= 0 ? i : '۰۱۲۳۴۵۶۷۸۹'.indexOf(d);
+  }).replace(/٫/g, '.').replace(/[٬،]/g, ',');
+  s = s.replace(/[^\d.,\-]/g, '');
+  s = /^\d+,\d{1,2}$/.test(s) ? s.replace(',', '.') : s.replace(/,/g, '');
+  const n = parseFloat(s);
+  return Number.isFinite(n) ? n : NaN;
+}
+
+const ICONS = {
+  home: '<path d="M3 11l9-8 9 8"/><path d="M5 10v10h5v-6h4v6h5V10"/>',
+  list: '<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>',
+  receipt: '<path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6"/>',
+  sliders: '<circle cx="16" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="14" cy="18" r="2"/><path d="M4 6h10M18 6h2M4 12h3M11 12h9M4 18h8M16 18h4"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  swap: '<path d="M7 4L3 8l4 4M3 8h14M17 20l4-4-4-4M21 16H7"/>',
+  trash: '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>',
+  send: '<path d="M22 2L11 13M22 2l-7 20-4-9-9-4z"/>',
+  printer: '<path d="M6 9V3h12v6M6 18H4v-7h16v7h-2M7 14h10v7H7z"/>',
+  download: '<path d="M12 3v12M7 10l5 5 5-5M5 21h14"/>',
+  x: '<path d="M6 6l12 12M18 6L6 18"/>',
+  route: '<circle cx="6" cy="19" r="2"/><circle cx="18" cy="5" r="2"/><path d="M8 19h8a3 3 0 0 0 0-6H8a3 3 0 0 1 0-6h8"/>',
+  cup: '<path d="M4 8h13v6a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5zM17 10h2a2 2 0 0 1 0 4h-2M7 3v2M11 3v2M14 3v2"/>',
+  bag: '<path d="M6 7h12l1 13H5zM9 7a3 3 0 0 1 6 0"/>',
+  wallet: '<path d="M4 7h15a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h12v3M16 14h.01"/>',
+  user: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
+  check: '<path d="M5 12l5 5 9-10"/>'
+};
+const ic = (n, s = 22) => `<svg class="ic" viewBox="0 0 24 24" width="${s}" height="${s}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[n] || ''}</svg>`;
+
+const TYPES = {
+  trip: { label: 'مواصلات', short: 'مشوار', icon: 'route' },
+  meal: { label: 'إفطار', short: 'إفطار', icon: 'cup' },
+  other: { label: 'مصروف آخر', short: 'أخرى', icon: 'bag' },
+  custody: { label: 'استلام عهدة', short: 'عهدة', icon: 'wallet' }
+};
+const TITLE_PRESETS = ['بنزين', 'شحن رصيد', 'ضيافة', 'طباعة / تصوير', 'بقشيش', 'بوفيه', 'مستلزمات'];
+
+const DEF = { company: 'شركة كيم تيك', employee: '', mealPrice: 25, carry: 0, counter: 0, phone: '', routes: [] };
+
+/* ============ الحالة ============ */
+const S = {
+  authReady: false, user: null, screen: '',
+  entries: [], settings: {}, settlements: [],
+  tab: 'home', filter: 'all', endDate: '',
+  online: navigator.onLine, pending: false, err: '',
+  editId: null, stmt: null, settling: false
+};
+const cfg = () => ({ ...DEF, ...S.settings });
+const byDesc = (a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : (b.ts || 0) - (a.ts || 0));
+const byAsc = (a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : (a.ts || 0) - (b.ts || 0));
+
+function summarize(items, opening) {
+  const r = { opening: Number(opening) || 0, received: 0, trip: 0, meal: 0, other: 0, nt: 0, nm: 0, no: 0 };
+  for (const e of items) {
+    const a = Number(e.amount) || 0;
+    if (e.type === 'custody') r.received += a;
+    else if (e.type === 'trip') { r.trip += a; r.nt++; }
+    else if (e.type === 'meal') { r.meal += a; r.nm++; }
+    else { r.other += a; r.no++; }
+  }
+  r.received = round2(r.received); r.trip = round2(r.trip); r.meal = round2(r.meal); r.other = round2(r.other);
+  r.spent = round2(r.trip + r.meal + r.other);
+  r.closing = round2(r.opening + r.received - r.spent);
+  return r;
+}
+const periodItems = end => S.entries.filter(e => e.date <= end).sort(byAsc);
+const toItem = e => ({ date: e.date, type: e.type, from: e.from || '', to: e.to || '', title: e.title || '', note: e.note || '', amount: e.amount });
+const descText = e => e.type === 'trip' ? `${e.from || '؟'} ← ${e.to || '؟'}`
+  : e.type === 'meal' ? 'إفطار' : e.type === 'custody' ? 'استلام عهدة' : (e.title || 'مصروف');
+const descHtml = e => e.type === 'trip'
+  ? `<bdi>${esc(e.from || '؟')}</bdi> ← <bdi>${esc(e.to || '؟')}</bdi>` : esc(descText(e));
+
+function draftData() {
+  const c = cfg(), end = S.endDate || today(), items = periodItems(end);
+  return { number: null, createdAt: Date.now(), company: c.company, employee: c.employee,
+    start: items[0]?.date || end, end, ...summarize(items, c.carry), items: items.map(toItem) };
+}
+
+/* ============ الشاشات ============ */
+function render() {
+  const root = $('#app');
+  if (!configured) { root.innerHTML = noConfigView(); S.screen = 'noconf'; return; }
+  if (!S.authReady) return;
+  if (!S.user) {
+    if (S.screen !== 'login') { root.innerHTML = loginView(); S.screen = 'login'; }
+    return;
+  }
+  const keep = S.screen === 'main' ? window.scrollY : 0;
+  root.innerHTML = mainView();
+  S.screen = 'main';
+  if (keep) window.scrollTo(0, keep);
+}
+
+function noConfigView() {
+  return `<div class="login wrap"><div class="logo">${ic('wallet', 38)}</div>
+  <h1>لسه ناقص إعداد فايربيس</h1>
+  <p class="mut">افتح ملف <b dir="ltr">firebase-config.js</b> والصق إعدادات مشروعك، وبعدين ارفع التعديل.</p></div>`;
+}
+
+function loginView() {
+  return `<div class="login wrap">
+  <div class="logo">${ic('wallet', 38)}</div>
+  <h1>عهدة كيم تيك</h1>
+  <p class="mut">سجّل دخولك علشان بياناتك تتحفظ وتتزامن على كل أجهزتك</p>
+  <form id="loginForm" novalidate>
+    <input class="inp" type="email" id="lEmail" placeholder="الإيميل" autocomplete="username" inputmode="email" dir="ltr">
+    <input class="inp" type="password" id="lPass" placeholder="كلمة السر" autocomplete="current-password" dir="ltr">
+    <div id="lErr" class="err" hidden></div>
+    <button class="btn pri block" type="submit">دخول</button>
+    <button class="btn block" type="button" data-act="register">إنشاء حساب جديد</button>
+    <button class="link" type="button" data-act="reset">نسيت كلمة السر؟</button>
+  </form></div>`;
+}
+
+function mainView() {
+  const c = cfg();
+  const status = !S.online ? '<span class="badge off">بدون إنترنت</span>' : S.pending ? '<span class="badge">جارٍ المزامنة…</span>' : '';
+  const tabs = [['home', 'الرئيسية', 'home'], ['log', 'السجل', 'list'], ['settle', 'التصفية', 'receipt']];
+  const body = S.tab === 'log' ? logView() : S.tab === 'settle' ? settleView() : homeView();
+  return `
+  <header class="top"><div class="wrap">
+    <div class="brand"><b>عهدة ${esc(c.company.replace(/^شركة\s*/, ''))}</b><small>${esc(c.employee || 'اضغط على الإعدادات لإدخال اسمك')}</small></div>
+    <div class="grow"></div>${status}
+    <button class="icon-btn" data-act="settings" aria-label="الإعدادات">${ic('sliders')}</button>
+  </div></header>
+  <main class="content wrap">${S.err ? `<div class="notice bad">${esc(S.err)}</div>` : ''}${body}</main>
+  ${S.tab === 'log' ? `<button class="fab" data-act="add" data-type="trip" aria-label="إضافة">${ic('plus', 28)}</button>` : ''}
+  <nav class="tabs"><div class="wrap">${tabs.map(([k, l, i]) =>
+    `<button data-act="tab" data-tab="${k}" class="${S.tab === k ? 'on' : ''}">${ic(i, 22)}<span>${l}</span></button>`).join('')}</div></nav>`;
+}
+
+function rowHtml(e, withDate) {
+  const t = TYPES[e.type] || TYPES.other, inc = e.type === 'custody';
+  const sub = (withDate ? dm(e.date) + ' · ' : '') + (e.note || t.label);
+  return `<button class="row" data-act="edit" data-id="${esc(e.id)}">
+    <span class="ico t-${e.type}">${ic(t.icon, 20)}</span>
+    <span class="mid"><b>${descHtml(e)}</b><small>${esc(sub)}</small></span>
+    <span class="amt ${inc ? 'in' : ''}">${inc ? '+' : ''}${N(e.amount)}</span></button>`;
+}
+
+function homeView() {
+  const c = cfg(), st = summarize(S.entries, c.carry), neg = st.closing < 0;
+  const routes = (c.routes || []).slice(0, 6);
+  const recent = [...S.entries].sort(byDesc).slice(0, 6);
+  return `
+  ${!c.employee ? `<button class="notice" data-act="settings">${ic('user', 18)}<span>اكتب اسمك في الإعدادات علشان يظهر في كشف التصفية</span></button>` : ''}
+  <section class="bal ${neg ? 'neg' : ''}">
+    <small>${neg ? 'مستحق لك عند الشركة' : 'المتبقي معاك من العهدة'}</small>
+    <div class="big">${N(Math.abs(st.closing))} <span>ج.م</span></div>
+    <div class="eq"><span>سابق ${N(st.opening)}</span><span>+ عهدة ${N(st.received)}</span><span>− مصروفات ${N(st.spent)}</span></div>
+  </section>
+  <button class="tile main" data-act="add" data-type="trip">
+    <span class="ib">${ic('route', 26)}</span><span><b>مشوار جديد</b><small>من .. إلى .. والمبلغ</small></span></button>
+  <div class="tiles3">
+    <button class="tile" data-act="quickMeal"><span class="ib t-meal">${ic('cup', 22)}</span><span><b>إفطار</b><small>${N(c.mealPrice)} ج · لمسة</small></span></button>
+    <button class="tile" data-act="add" data-type="other"><span class="ib t-other">${ic('bag', 22)}</span><span><b>مصروف آخر</b><small>بند وملاحظة</small></span></button>
+    <button class="tile" data-act="add" data-type="custody"><span class="ib t-custody">${ic('wallet', 22)}</span><span><b>استلام عهدة</b><small>فلوس من الشركة</small></span></button>
+  </div>
+  ${routes.length ? `<div class="sec"><span>مشاوير متكررة</span></div>
+  <div class="chips">${routes.map((r, i) => `<button class="chip" data-act="route" data-i="${i}"><bdi>${esc(r.from)}</bdi> ← <bdi>${esc(r.to)}</bdi> <b>${N(r.amount)}</b></button>`).join('')}</div>` : ''}
+  <div class="sec"><span>آخر الحركات</span>${S.entries.length ? '<button class="link" data-act="tab" data-tab="log">عرض الكل</button>' : ''}</div>
+  ${recent.length ? `<div class="list">${recent.map(e => rowHtml(e, true)).join('')}</div>`
+    : `<div class="empty">${ic('receipt', 40)}<div>مفيش حركات لسه — ابدأ بتسجيل أول مشوار</div></div>`}`;
+}
+
+function logView() {
+  const f = S.filter;
+  const list = [...S.entries].sort(byDesc).filter(e => f === 'all' || e.type === f);
+  const groups = [];
+  for (const e of list) {
+    const g = groups[groups.length - 1];
+    if (g && g.date === e.date) g.items.push(e); else groups.push({ date: e.date, items: [e] });
+  }
+  const filters = [['all', 'الكل'], ['trip', 'مواصلات'], ['meal', 'إفطار'], ['other', 'أخرى'], ['custody', 'عهدة']];
+  return `
+  <div class="chips">${filters.map(([k, l]) => `<button class="chip ${f === k ? 'on' : ''}" data-act="filter" data-f="${k}">${l}</button>`).join('')}</div>
+  ${groups.length ? groups.map(g => {
+    const spent = g.items.filter(e => e.type !== 'custody').reduce((s, e) => s + (Number(e.amount) || 0), 0);
+    return `<div class="day"><span>${esc(dayLabel(g.date))}</span><span>${spent ? N(spent) + ' ج' : ''}</span></div>
+    <div class="list">${g.items.map(e => rowHtml(e, false)).join('')}</div>`;
+  }).join('') : `<div class="empty">${ic('list', 40)}<div>مفيش حركات هنا</div></div>`}`;
+}
+
+function settleView() {
+  const c = cfg(), end = S.endDate || today(), items = periodItems(end), st = summarize(items, c.carry);
+  const later = S.entries.length - items.length, has = items.length > 0, neg = st.closing < 0;
+  return `
+  <div class="card">
+    <h3>الفترة الحالية</h3>
+    <label class="fld" style="margin-top:6px"><span>تصفية الحركات لحد تاريخ</span>
+      <input class="inp" type="date" id="endDate" value="${end}"></label>
+    <div style="margin-top:10px">
+      <div class="line"><span>رصيد سابق</span>${N(st.opening)}</div>
+      <div class="line"><span>عهدة مستلمة</span>${N(st.received)}</div>
+      <div class="line"><span>مواصلات <em>(${st.nt})</em></span>${N(st.trip)}</div>
+      <div class="line"><span>إفطار <em>(${st.nm})</em></span>${N(st.meal)}</div>
+      <div class="line"><span>مصروفات أخرى <em>(${st.no})</em></span>${N(st.other)}</div>
+      <div class="line tot"><span>إجمالي المصروفات</span>${N(st.spent)}</div>
+      <div class="line fin ${neg ? 'neg' : ''}"><span>${neg ? 'مستحق لك' : 'المتبقي معاك'}</span><span>${N(Math.abs(st.closing))} ج</span></div>
+    </div>
+    ${later > 0 ? `<p class="hint">فيه ${later} حركة بتاريخ بعد ${dmy(end)} هتفضل مفتوحة للفترة الجاية.</p>` : ''}
+  </div>
+  <div class="btns">
+    <button class="btn" data-act="preview" ${has ? '' : 'disabled'}>${ic('printer', 22)}<span>كشف / PDF</span></button>
+    <button class="btn" data-act="wa" ${has ? '' : 'disabled'}>${ic('send', 22)}<span>واتساب</span></button>
+    <button class="btn" data-act="csv" ${has ? '' : 'disabled'}>${ic('download', 22)}<span>Excel</span></button>
+  </div>
+  <button class="btn pri block" style="margin-top:12px" data-act="settle" ${has ? '' : 'disabled'}>${ic('check', 22)} تصفية وإقفال الفترة</button>
+  <p class="hint">بعد الإقفال الحركات بتتنقل لكشف رقم جديد، والرصيد المتبقي بيتر حّل تلقائي للفترة الجاية.</p>
+  <div class="sec"><span>الكشوف السابقة</span></div>
+  ${S.settlements.length ? `<div class="list">${S.settlements.map(s => `
+    <button class="row" data-act="viewSt" data-id="${esc(s.id)}">
+      <span class="ico t-custody">${ic('receipt', 20)}</span>
+      <span class="mid"><b>كشف #${pad4(s.number)}</b><small>${dm(s.start)} – ${dm(s.end)} · ${(s.items || []).length} حركة</small></span>
+      <span class="amt">${N(s.spent)}</span></button>`).join('')}</div>`
+    : '<div class="empty">لسه ما فيش كشوف سابقة</div>'}`;
+}
+
+/* ============ كشف التصفية (فاتورة) ============ */
+function statementHtml(d) {
+  const exp = d.items.filter(i => i.type !== 'custody'), cus = d.items.filter(i => i.type === 'custody');
+  const item = i => i.type === 'trip'
+    ? `مواصلات: <bdi>${esc(i.from)}</bdi> ← <bdi>${esc(i.to)}</bdi>` : esc(descText(i));
+  const rows = exp.map((i, k) => `<tr><td>${k + 1}</td><td>${dmy(i.date)}</td><td>${item(i)}</td><td>${esc(i.note)}</td><td class="a">${fmt(i.amount)}</td></tr>`).join('');
+  const neg = d.closing < 0;
+  return `<div class="paper">
+    <div class="p-head">
+      <div><h1>${esc(d.company)}</h1><h2>كشف تصفية العهدة</h2></div>
+      <div class="p-meta">${d.number ? `رقم الكشف: <b>#${pad4(d.number)}</b>` : '<span class="p-draft">مسودة — لم يتم الإقفال</span>'}<br>تاريخ الإصدار: ${dmyTs(d.createdAt)}</div>
+    </div>
+    <div class="p-info"><span>الموظف: <b>${esc(d.employee || '—')}</b></span><span>الفترة: من <b>${dmy(d.start)}</b> إلى <b>${dmy(d.end)}</b></span></div>
+    <div class="p-title">تفاصيل المصروفات</div>
+    <table class="p-table"><thead><tr><th>م</th><th>التاريخ</th><th>البيان</th><th>ملاحظات</th><th class="a">المبلغ (ج.م)</th></tr></thead>
+      <tbody>${rows || '<tr><td colspan="5">لا توجد مصروفات</td></tr>'}</tbody>
+      <tfoot><tr><td colspan="4">إجمالي المصروفات</td><td class="a">${fmt(d.spent)}</td></tr></tfoot></table>
+    ${cus.length ? `<div class="p-title">العهدة المستلمة</div>
+    <table class="p-table"><thead><tr><th>م</th><th>التاريخ</th><th>ملاحظات</th><th class="a">المبلغ (ج.م)</th></tr></thead>
+      <tbody>${cus.map((i, k) => `<tr><td>${k + 1}</td><td>${dmy(i.date)}</td><td>${esc(i.note)}</td><td class="a">${fmt(i.amount)}</td></tr>`).join('')}</tbody>
+      <tfoot><tr><td colspan="3">إجمالي العهدة المستلمة</td><td class="a">${fmt(d.received)}</td></tr></tfoot></table>` : ''}
+    <table class="p-sum">
+      <tr><td>رصيد سابق (مرحّل)</td><td>${fmt(d.opening)}</td></tr>
+      <tr><td>+ عهدة مستلمة</td><td>${fmt(d.received)}</td></tr>
+      <tr><td>− مواصلات (${d.nt})</td><td>${fmt(d.trip)}</td></tr>
+      <tr><td>− إفطار (${d.nm})</td><td>${fmt(d.meal)}</td></tr>
+      <tr><td>− مصروفات أخرى (${d.no})</td><td>${fmt(d.other)}</td></tr>
+      <tr class="fin"><td>${neg ? 'مستحق للموظف على الشركة' : 'المتبقي مع الموظف'}</td><td>${fmt(Math.abs(d.closing))}</td></tr>
+    </table>
+    <div class="p-sign"><div>توقيع الموظف</div><div>توقيع المحاسب</div></div>
+  </div>`;
+}
+
+function showStatement(d) {
+  S.stmt = d;
+  const el = $('#statement');
+  el.innerHTML = `<div class="st-bar">
+    <button class="btn" data-act="closeSheet">${ic('x', 18)} إغلاق</button><div class="grow"></div>
+    <button class="btn pri" data-act="print">${ic('printer', 18)} طباعة / PDF</button>
+    <button class="btn" data-act="wa">${ic('send', 18)} واتساب</button>
+    <button class="btn" data-act="csv">${ic('download', 18)} Excel</button></div>
+    <div class="st-scroll">${statementHtml(d)}</div>`;
+  el.hidden = false;
+  openLayer();
+  syncLock();
+}
+
+function waText(d) {
+  const L = [];
+  L.push(`*كشف تصفية العهدة — ${d.company}*`);
+  if (d.employee) L.push(`الموظف: ${d.employee}`);
+  L.push(`الفترة: ${dmy(d.start)} إلى ${dmy(d.end)}${d.number ? ` (كشف #${pad4(d.number)})` : ''}`, '');
+  const add = (type, title) => {
+    const xs = d.items.filter(i => i.type === type);
+    if (!xs.length) return;
+    L.push(`*${title}*`);
+    xs.forEach((i, k) => L.push(`${k + 1}) ${dm(i.date)} — ${type === 'trip' ? `${i.from} ← ${i.to}` : descText(i)}${i.note ? ` (${i.note})` : ''} — ${fmt(i.amount)}`));
+    L.push('');
+  };
+  add('trip', 'المواصلات'); add('meal', 'الإفطار'); add('other', 'مصروفات أخرى');
+  L.push('────────');
+  L.push(`مواصلات: ${fmt(d.trip)}`, `إفطار: ${fmt(d.meal)}`, `أخرى: ${fmt(d.other)}`, `*إجمالي المصروفات: ${fmt(d.spent)} ج*`);
+  L.push(`رصيد سابق: ${fmt(d.opening)}`, `عهدة مستلمة: ${fmt(d.received)}`);
+  L.push(`*${d.closing < 0 ? 'مستحق للموظف' : 'المتبقي مع الموظف'}: ${fmt(Math.abs(d.closing))} ج*`);
+  return L.join('\n');
+}
+function waPhone(p) {
+  let x = String(p || '').replace(/\D/g, '');
+  if (!x) return '';
+  if (x.startsWith('00')) x = x.slice(2);
+  else if (x.startsWith('0')) x = '20' + x.slice(1);
+  return x;
+}
+async function shareText(text) {
+  const phone = waPhone(cfg().phone);
+  if (phone) { window.open(`https://wa.me/${phone}?text=${encodeURIComponent(text)}`, '_blank'); return; }
+  if (navigator.share) {
+    try { await navigator.share({ text }); return; } catch (e) { if (e && e.name === 'AbortError') return; }
+  }
+  window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, '_blank');
+}
+
+function csvFor(d) {
+  const q = v => '"' + String(v ?? '').replace(/"/g, '""') + '"';
+  const rows = [['م', 'التاريخ', 'النوع', 'من / البند', 'إلى', 'ملاحظات', 'المبلغ']];
+  d.items.forEach((i, k) => rows.push([k + 1, dmy(i.date), TYPES[i.type]?.label || '',
+    i.type === 'trip' ? i.from : i.type === 'other' ? i.title : '', i.type === 'trip' ? i.to : '', i.note, i.amount]));
+  rows.push([], ['', '', '', '', '', 'رصيد سابق', d.opening], ['', '', '', '', '', 'عهدة مستلمة', d.received],
+    ['', '', '', '', '', 'مواصلات', d.trip], ['', '', '', '', '', 'إفطار', d.meal], ['', '', '', '', '', 'أخرى', d.other],
+    ['', '', '', '', '', 'إجمالي المصروفات', d.spent], ['', '', '', '', '', 'الرصيد النهائي', d.closing]);
+  return '﻿' + rows.map(r => r.map(q).join(',')).join('\r\n');
+}
+function download(name, text, mime) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([text], { type: mime }));
+  a.download = name;
+  document.body.appendChild(a); a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1500);
+}
+
+/* ============ الطبقات (شيت / كشف) + زر الرجوع ============ */
+let pushed = false;
+function openLayer() { if (!pushed) { history.pushState({ kt: 1 }, ''); pushed = true; } }
+function hideAll() {
+  $('#sheetRoot').innerHTML = '';
+  const s = $('#statement'); s.hidden = true; s.innerHTML = '';
+  syncLock();
+}
+function requestClose() { if (pushed) history.back(); else hideAll(); }
+window.addEventListener('popstate', () => { if (pushed) { pushed = false; hideAll(); } });
+function syncLock() { document.body.classList.toggle('lock', !!$('#sheetRoot').innerHTML || !$('#statement').hidden); }
+function showSheet(html) {
+  $('#sheetRoot').innerHTML = `<div class="sheet-bg" data-act="bg"><div class="sheet" role="dialog" aria-modal="true"><div class="grab"></div>${html}</div></div>`;
+  openLayer(); syncLock();
+}
+
+let toastT;
+function toast(msg, action) {
+  const t = $('#toast');
+  t.innerHTML = `<span>${esc(msg)}</span>${action ? `<button data-act="toastAction">${esc(action.label)}</button>` : ''}`;
+  t._a = action; t.classList.add('show');
+  clearTimeout(toastT);
+  toastT = setTimeout(() => t.classList.remove('show'), action ? 5000 : 2200);
+}
+
+/* ============ نموذج الحركة ============ */
+function placeList() {
+  const set = new Set();
+  (cfg().routes || []).forEach(r => { set.add(r.from); set.add(r.to); });
+  S.entries.forEach(e => { if (e.from) set.add(e.from); if (e.to) set.add(e.to); });
+  return [...set].filter(Boolean).slice(0, 80);
+}
+function titleList() {
+  const set = new Set(TITLE_PRESETS);
+  S.entries.forEach(e => { if (e.type === 'other' && e.title) set.add(e.title); });
+  return [...set];
+}
+
+function openEntrySheet(o = {}) {
+  const e = o.id ? S.entries.find(x => x.id === o.id) : null;
+  if (o.id && !e) return;
+  S.editId = e ? e.id : null;
+  const d = {
+    type: e?.type || o.type || 'trip', from: e?.from ?? o.from ?? '', to: e?.to ?? o.to ?? '',
+    title: e?.title ?? o.title ?? '', amount: e ? e.amount : (o.amount ?? ''), date: e?.date || o.date || today(), note: e?.note ?? ''
+  };
+  if (!e && d.type === 'meal' && d.amount === '') d.amount = cfg().mealPrice;
+  showSheet(`
+  <div class="sheet-h"><b>${e ? 'تعديل حركة' : 'حركة جديدة'}</b><button class="icon-btn" data-act="closeSheet" aria-label="إغلاق">${ic('x')}</button></div>
+  <form id="entryForm" data-type="${d.type}" autocomplete="off" novalidate>
+    <div class="seg">${Object.entries(TYPES).map(([k, t]) => `<button type="button" data-act="seg" data-type="${k}" class="${k === d.type ? 'on' : ''}">${t.short}</button>`).join('')}</div>
+    <div class="route" data-only="trip">
+      <label class="fld"><span>من</span><input class="inp" name="from" list="dl-places" value="${esc(d.from)}" placeholder="نقطة البداية" enterkeyhint="next"></label>
+      <button type="button" class="swap" data-act="swap" aria-label="عكس الاتجاه">${ic('swap', 20)}</button>
+      <label class="fld"><span>إلى</span><input class="inp" name="to" list="dl-places" value="${esc(d.to)}" placeholder="نقطة النهاية" enterkeyhint="next"></label>
+    </div>
+    <label class="fld" data-only="other"><span>المصروف</span><input class="inp" name="title" list="dl-titles" value="${esc(d.title)}" placeholder="مثلاً: بنزين، شحن، ضيافة"></label>
+    <label class="fld"><span>المبلغ</span><div class="amount-w"><input class="inp amount" name="amount" inputmode="decimal" value="${esc(d.amount)}" placeholder="0"><b>ج.م</b></div></label>
+    <label class="fld"><span>التاريخ</span><input class="inp" type="date" name="date" value="${esc(d.date)}"></label>
+    <label class="fld"><span>ملاحظات (اختياري)</span><textarea class="inp" name="note" rows="2" placeholder="أي تفاصيل تفيد المحاسب">${esc(d.note)}</textarea></label>
+    <datalist id="dl-places">${placeList().map(p => `<option value="${esc(p)}">`).join('')}</datalist>
+    <datalist id="dl-titles">${titleList().map(p => `<option value="${esc(p)}">`).join('')}</datalist>
+    <div class="sheet-actions">
+      <button class="btn pri block" type="submit">حفظ</button>
+      ${e ? `<button class="btn danger block" type="button" data-act="del">${ic('trash', 18)} حذف</button>`
+        : '<button class="btn block" type="button" data-act="saveMore">حفظ وإضافة آخر</button>'}
+    </div>
+  </form>`);
+  const f = $('#entryForm');
+  syncForm(f);
+  if (!e) setTimeout(() => {
+    const t = f.dataset.type, q = n => f.querySelector(`[name=${n}]`);
+    const el = t === 'trip' ? (!d.from ? q('from') : !d.to ? q('to') : q('amount'))
+      : t === 'other' ? (!d.title ? q('title') : q('amount')) : q('amount');
+    el?.focus();
+  }, 80);
+}
+function syncForm(f) { $$('[data-only]', f).forEach(x => { x.hidden = x.dataset.only !== f.dataset.type; }); }
+
+function readForm() {
+  const f = $('#entryForm'), g = n => (f.querySelector(`[name=${n}]`)?.value || '').trim();
+  const type = f.dataset.type;
+  return {
+    type, amount: round2(parseNum(g('amount'))), date: g('date') || today(), note: g('note'),
+    from: type === 'trip' ? g('from') : '', to: type === 'trip' ? g('to') : '', title: type === 'other' ? g('title') : ''
+  };
+}
+function validate(d) {
+  if (!(d.amount > 0)) return 'اكتب المبلغ';
+  if (d.type === 'trip' && (!d.from || !d.to)) return 'اكتب نقطة البداية والنهاية';
+  if (d.type === 'other' && !d.title) return 'اكتب اسم المصروف';
+  return '';
+}
+
+function bumpRoute(from, to, amount) {
+  const routes = (cfg().routes || []).map(r => ({ ...r }));
+  const r = routes.find(x => x.from === from && x.to === to);
+  if (r) { r.count = (r.count || 1) + 1; r.amount = amount; r.last = Date.now(); }
+  else routes.push({ from, to, amount, count: 1, last: Date.now() });
+  routes.sort((a, b) => (b.count - a.count) || (b.last - a.last));
+  api.saveSettings(S.user.uid, { routes: routes.slice(0, 40) }).catch(() => {});
+}
+
+function saveEntry(more) {
+  const d = readForm(), err = validate(d);
+  if (err) return toast(err);
+  const uid = S.user.uid, editing = S.editId;
+  const old = editing ? S.entries.find(e => e.id === editing) : null;
+  const id = editing || api.newId(uid);
+  api.saveEntry(uid, id, { ...d, settled: false, ts: old?.ts || Date.now() })
+    .catch(e => toast('تعذر الحفظ: ' + (e.code || e.message)));
+  if (d.type === 'trip' && !editing) bumpRoute(d.from, d.to, d.amount);
+  if (more && !editing) { openEntrySheet({ type: d.type, from: d.to, date: d.date }); toast('اتحفظ ✓'); }
+  else { requestClose(); toast('اتحفظ ✓'); }
+}
+
+/* ============ الإعدادات ============ */
+function openSettings() {
+  const c = cfg(), neg = c.carry < 0;
+  showSheet(`
+  <div class="sheet-h"><b>الإعدادات</b><button class="icon-btn" data-act="closeSheet" aria-label="إغلاق">${ic('x')}</button></div>
+  <form id="settingsForm" autocomplete="off" novalidate>
+    <label class="fld"><span>اسمك (يظهر في الكشف)</span><input class="inp" name="employee" value="${esc(c.employee)}" placeholder="الاسم بالكامل"></label>
+    <label class="fld"><span>اسم الشركة</span><input class="inp" name="company" value="${esc(c.company)}"></label>
+    <div class="pair">
+      <label class="fld"><span>سعر الإفطار</span><input class="inp" name="mealPrice" inputmode="decimal" value="${esc(c.mealPrice)}"></label>
+      <label class="fld"><span>واتساب المحاسب</span><input class="inp" name="phone" inputmode="tel" dir="ltr" value="${esc(c.phone)}" placeholder="01xxxxxxxxx"></label>
+    </div>
+    <div class="pair">
+      <label class="fld"><span>رصيد سابق (مرحّل)</span><input class="inp" name="carry" inputmode="decimal" value="${esc(Math.abs(c.carry) || '')}" placeholder="0"></label>
+      <label class="fld"><span>الرصيد ده</span><select class="inp" name="sign">
+        <option value="plus" ${neg ? '' : 'selected'}>معايا</option><option value="minus" ${neg ? 'selected' : ''}>ليا عند الشركة</option></select></label>
+    </div>
+    <p class="hint">الرصيد السابق بيتحدّث تلقائي مع كل تصفية. عدّله بس لو بتبدأ لأول مرة.</p>
+    <div class="sheet-actions">
+      <button class="btn pri block" type="submit">حفظ</button>
+      <button class="btn block" type="button" data-act="clearRoutes">مسح المشاوير المتكررة</button>
+      <button class="btn danger block" type="button" data-act="logout">تسجيل الخروج</button>
+    </div>
+    <p class="hint" style="text-align:center">${esc(S.user.email || '')} · إصدار ${APP_V}</p>
+  </form>`);
+}
+function saveSettings() {
+  const f = $('#settingsForm'), g = n => (f.querySelector(`[name=${n}]`)?.value || '').trim();
+  const meal = parseNum(g('mealPrice')), carry = parseNum(g('carry'));
+  const patch = {
+    employee: g('employee'), company: g('company') || DEF.company,
+    mealPrice: meal > 0 ? round2(meal) : DEF.mealPrice, phone: g('phone'),
+    carry: (Number.isNaN(carry) ? 0 : round2(Math.abs(carry))) * (g('sign') === 'minus' ? -1 : 1) || 0
+  };
+  api.saveSettings(S.user.uid, patch).catch(e => toast('تعذر الحفظ: ' + (e.code || e.message)));
+  requestClose(); toast('اتحفظت الإعدادات');
+}
+
+/* ============ التصفية ============ */
+function openSettleConfirm() {
+  const c = cfg(), end = S.endDate || today(), items = periodItems(end);
+  if (!items.length) return toast('مفيش حركات للتصفية');
+  const st = summarize(items, c.carry);
+  showSheet(`
+  <div class="sheet-h"><b>تأكيد التصفية</b><button class="icon-btn" data-act="closeSheet" aria-label="إغلاق">${ic('x')}</button></div>
+  <div class="line"><span>عدد الحركات</span><b>${items.length}</b></div>
+  <div class="line"><span>الفترة</span><span>${dmy(items[0].date)} – ${dmy(end)}</span></div>
+  <div class="line"><span>إجمالي المصروفات</span><b>${N(st.spent)} ج</b></div>
+  <div class="line fin ${st.closing < 0 ? 'neg' : ''}"><span>${st.closing < 0 ? 'مستحق لك' : 'المتبقي معاك'}</span><span>${N(Math.abs(st.closing))} ج</span></div>
+  <p class="hint">بعد التأكيد هتتقفل الحركات دي وتتنقل لكشف رقم ${pad4((c.counter || 0) + 1)}، والرصيد هيترحّل للفترة الجاية.</p>
+  <div class="sheet-actions">
+    <button class="btn pri block" data-act="confirmSettle">${ic('check', 20)} تأكيد وإنشاء الكشف</button>
+    <button class="btn block" data-act="closeSheet">إلغاء</button>
+  </div>`);
+}
+
+/* ============ الأحداث ============ */
+const ACTIONS = {
+  bg: (el, ev) => { if (ev.target === el) requestClose(); },
+  closeSheet: () => requestClose(),
+  tab: el => { S.tab = el.dataset.tab; render(); window.scrollTo(0, 0); },
+  filter: el => { S.filter = el.dataset.f; render(); },
+  add: el => openEntrySheet({ type: el.dataset.type }),
+  edit: el => openEntrySheet({ id: el.dataset.id }),
+  route: el => { const r = (cfg().routes || [])[+el.dataset.i]; if (r) openEntrySheet({ type: 'trip', from: r.from, to: r.to, amount: r.amount }); },
+  quickMeal: () => {
+    const uid = S.user.uid, id = api.newId(uid), price = cfg().mealPrice;
+    api.saveEntry(uid, id, { type: 'meal', amount: price, date: today(), note: '', from: '', to: '', title: '', settled: false, ts: Date.now() })
+      .catch(e => toast('تعذر الحفظ: ' + (e.code || e.message)));
+    toast(`اتسجل إفطار ${fmt(price)} ج`, { label: 'تراجع', fn: () => api.removeEntry(uid, id).catch(() => {}) });
+  },
+  seg: el => {
+    const f = $('#entryForm'); f.dataset.type = el.dataset.type;
+    $$('.seg button', f).forEach(b => b.classList.toggle('on', b === el));
+    syncForm(f);
+    const a = f.querySelector('[name=amount]');
+    if (el.dataset.type === 'meal' && !a.value) a.value = cfg().mealPrice;
+  },
+  swap: () => {
+    const f = $('#entryForm'), a = f.querySelector('[name=from]'), b = f.querySelector('[name=to]');
+    [a.value, b.value] = [b.value, a.value];
+  },
+  saveMore: () => saveEntry(true),
+  del: el => {
+    if (!el.dataset.arm) {
+      el.dataset.arm = '1'; el.lastChild.textContent = ' اضغط تاني للتأكيد';
+      setTimeout(() => { if (el.isConnected) { delete el.dataset.arm; el.lastChild.textContent = ' حذف'; } }, 3000);
+      return;
+    }
+    const old = S.entries.find(e => e.id === S.editId); if (!old) return;
+    const { id, ...rest } = old, uid = S.user.uid;
+    api.removeEntry(uid, id).catch(e => toast('تعذر الحذف: ' + (e.code || e.message)));
+    requestClose();
+    toast('اتحذفت الحركة', { label: 'تراجع', fn: () => api.saveEntry(uid, id, rest).catch(() => {}) });
+  },
+  toastAction: () => { const t = $('#toast'); t._a?.fn(); t.classList.remove('show'); },
+  settings: () => openSettings(),
+  clearRoutes: () => { api.saveSettings(S.user.uid, { routes: [] }).catch(() => {}); toast('اتمسحت المشاوير المتكررة'); },
+  logout: () => { requestClose(); api.logout(); },
+  preview: () => showStatement(draftData()),
+  viewSt: el => { const s = S.settlements.find(x => x.id === el.dataset.id); if (s) showStatement(s); },
+  print: () => window.print(),
+  wa: () => { const d = $('#statement').hidden ? draftData() : S.stmt; shareText(waText(d)); },
+  csv: () => {
+    const d = $('#statement').hidden ? draftData() : S.stmt;
+    download(`kashf-ohda-${d.number ? pad4(d.number) : 'draft'}-${d.end}.csv`, csvFor(d), 'text/csv;charset=utf-8');
+  },
+  settle: () => openSettleConfirm(),
+  confirmSettle: () => {
+    if (S.settling) return;
+    const c = cfg(), end = S.endDate || today(), items = periodItems(end);
+    if (!items.length) return;
+    S.settling = true; setTimeout(() => { S.settling = false; }, 1500);
+    const st = summarize(items, c.carry), number = (c.counter || 0) + 1;
+    const settlement = { number, createdAt: Date.now(), company: c.company, employee: c.employee,
+      start: items[0].date, end, ...st, items: items.map(toItem) };
+    api.closePeriod(S.user.uid, settlement, items.map(e => e.id), { counter: number, carry: st.closing })
+      .catch(e => toast('تعذر الإقفال: ' + (e.code || e.message)));
+    S.endDate = ''; S.tab = 'settle';
+    $('#sheetRoot').innerHTML = '';
+    showStatement(settlement);
+    render();
+  },
+  register: () => doAuth('register'),
+  reset: async () => {
+    const email = $('#lEmail').value.trim();
+    if (!email) return loginMsg('اكتب الإيميل الأول', true);
+    try { await api.reset(email); loginMsg('اتبعت لينك إعادة تعيين كلمة السر على الإيميل', false); }
+    catch (e) { loginMsg(authMsg(e), true); }
+  }
+};
+
+document.addEventListener('click', ev => {
+  const el = ev.target.closest('[data-act]');
+  const fn = el && ACTIONS[el.dataset.act];
+  if (fn) fn(el, ev);
+});
+document.addEventListener('submit', ev => {
+  ev.preventDefault();
+  const id = ev.target.id;
+  if (id === 'entryForm') saveEntry(false);
+  else if (id === 'settingsForm') saveSettings();
+  else if (id === 'loginForm') doAuth('login');
+});
+document.addEventListener('change', ev => {
+  if (ev.target.id === 'endDate') { S.endDate = ev.target.value || ''; render(); }
+});
+
+/* ============ الدخول ============ */
+function authMsg(e) {
+  const m = {
+    'auth/invalid-credential': 'الإيميل أو كلمة السر غلط',
+    'auth/wrong-password': 'الإيميل أو كلمة السر غلط',
+    'auth/user-not-found': 'الإيميل أو كلمة السر غلط',
+    'auth/invalid-email': 'الإيميل مش مكتوب صح',
+    'auth/email-already-in-use': 'الإيميل ده مسجل قبل كده — اضغط دخول',
+    'auth/weak-password': 'كلمة السر ضعيفة (6 حروف أو أرقام على الأقل)',
+    'auth/network-request-failed': 'مفيش إنترنت',
+    'auth/too-many-requests': 'محاولات كتير — استنى شوية وجرّب تاني',
+    'auth/operation-not-allowed': 'فعّل Email/Password من Firebase → Authentication'
+  };
+  return m[e && e.code] || ('حصل خطأ: ' + ((e && (e.code || e.message)) || ''));
+}
+function loginMsg(msg, bad) {
+  const el = $('#lErr'); if (!el) return;
+  el.textContent = msg; el.className = bad ? 'err' : 'ok-msg'; el.hidden = false;
+}
+async function doAuth(kind) {
+  const email = $('#lEmail').value.trim(), pass = $('#lPass').value;
+  if (!email || !pass) return loginMsg('اكتب الإيميل وكلمة السر', true);
+  const btns = $$('#loginForm button'); btns.forEach(b => { b.disabled = true; });
+  try { await (kind === 'register' ? api.register(email, pass) : api.login(email, pass)); }
+  catch (e) { loginMsg(authMsg(e), true); }
+  btns.forEach(b => { b.disabled = false; });
+}
+
+/* ============ تشغيل ============ */
+let unsubs = [];
+const watchErr = e => {
+  console.error(e);
+  S.err = e && e.code === 'permission-denied' ? 'مفيش صلاحية لقراءة البيانات — راجع قواعد Firestore' : 'تعذر تحميل البيانات: ' + (e.code || e.message);
+  render();
+};
+function startWatchers(uid) {
+  S.err = '';
+  unsubs = [
+    api.watchSettings(uid, s => { S.settings = s; render(); }, watchErr),
+    api.watchEntries(uid, (list, pending) => { S.entries = list; S.pending = pending; S.err = ''; render(); }, watchErr),
+    api.watchSettlements(uid, list => { S.settlements = list; render(); }, watchErr)
+  ];
+}
+function stopWatchers() {
+  unsubs.forEach(u => { try { u(); } catch (e) { /* ignore */ } });
+  unsubs = []; S.entries = []; S.settings = {}; S.settlements = []; S.pending = false;
+}
+
+window.addEventListener('online', () => { S.online = true; render(); });
+window.addEventListener('offline', () => { S.online = false; render(); });
+
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(() => {}));
+}
+
+if (!configured) render();
+else {
+  api.onAuth(user => {
+    stopWatchers(); hideAll();
+    S.authReady = true; S.user = user; S.screen = ''; S.tab = 'home';
+    if (user) startWatchers(user.uid);
+    render();
+  });
+}
