@@ -18,7 +18,7 @@ if (configured) {
   const app = initializeApp(firebaseConfig);
   const auth = A.getAuth(app);
 
-  // كاش محلي علشان التطبيق يشتغل أوفلاين ويكون سريع
+  // كاش محلي دائم: التطبيق يفتح فوراً ويشتغل أوفلاين، والتعديلات بتترفع لما النت يرجع
   let db;
   try {
     db = F.initializeFirestore(app, {
@@ -31,7 +31,11 @@ if (configured) {
 
   const col = (uid, name) => F.collection(db, 'users', uid, name);
   const settingsRef = uid => F.doc(db, 'users', uid, 'meta', 'settings');
+  const profileRef = uid => F.doc(db, 'users', uid);
   const plain = d => ({ id: d.id, ...d.data() });
+  const META = { includeMetadataChanges: true };
+  // pending = فيه تعديلات لسه ما اترفعتش، cache = البيانات من الجهاز مش من السيرفر
+  const info = s => ({ pending: s.metadata.hasPendingWrites, cache: s.metadata.fromCache });
 
   api = {
     onAuth: cb => A.onAuthStateChanged(auth, cb),
@@ -43,27 +47,28 @@ if (configured) {
 
     newId: uid => F.doc(col(uid, 'entries')).id,
 
-    // الحركات المفتوحة بس (اللي لسه ما اتصفتش)
     watchEntries: (uid, cb, onErr) =>
       F.onSnapshot(
-        F.query(col(uid, 'entries'), F.where('settled', '==', false)),
-        s => cb(s.docs.map(plain), s.metadata.hasPendingWrites),
-        onErr
+        F.query(col(uid, 'entries'), F.where('settled', '==', false)), META,
+        s => cb(s.docs.map(plain), info(s)), onErr
       ),
 
     watchSettings: (uid, cb, onErr) =>
-      F.onSnapshot(settingsRef(uid), s => cb(s.exists() ? s.data() : {}), onErr),
+      F.onSnapshot(settingsRef(uid), META, s => cb(s.exists() ? s.data() : {}, info(s)), onErr),
 
     watchSettlements: (uid, cb, onErr) =>
       F.onSnapshot(
-        F.query(col(uid, 'settlements'), F.orderBy('number', 'desc'), F.limit(30)),
-        s => cb(s.docs.map(plain)),
-        onErr
+        F.query(col(uid, 'settlements'), F.orderBy('number', 'desc'), F.limit(30)), META,
+        s => cb(s.docs.map(plain), info(s)), onErr
       ),
 
     saveEntry: (uid, id, data) => F.setDoc(F.doc(col(uid, 'entries'), id), data),
     removeEntry: (uid, id) => F.deleteDoc(F.doc(col(uid, 'entries'), id)),
     saveSettings: (uid, patch) => F.setDoc(settingsRef(uid), patch, { merge: true }),
+    touchProfile: (uid, data) => F.setDoc(profileRef(uid), data, { merge: true }),
+
+    // استنى لحد ما كل التعديلات المعلّقة تترفع للسيرفر
+    sync: () => F.waitForPendingWrites(db),
 
     // إقفال الفترة: كشف + تعليم الحركات كمصفّاة + ترحيل الرصيد (على دفعات)
     closePeriod: (uid, settlement, entryIds, settingsPatch) => {
@@ -80,7 +85,32 @@ if (configured) {
       }
       commits.push(batch.commit());
       return Promise.all(commits);
-    }
+    },
+
+    /* ---------- الإدارة ---------- */
+    isAdmin: async uid => {
+      try { return (await F.getDoc(F.doc(db, 'admins', uid))).exists(); }
+      catch (e) { return false; }
+    },
+
+    // كل الموظفين + حركاتهم المفتوحة + إعداداتهم + آخر الكشوف
+    adminLoad: async () => {
+      const snap = await F.getDocs(F.collection(db, 'users'));
+      const users = snap.docs.map(plain);
+      await Promise.all(users.map(async u => {
+        const [e, st, se] = await Promise.all([
+          F.getDocs(F.query(col(u.id, 'entries'), F.where('settled', '==', false))),
+          F.getDoc(settingsRef(u.id)),
+          F.getDocs(F.query(col(u.id, 'settlements'), F.orderBy('number', 'desc'), F.limit(30)))
+        ]);
+        u.entries = e.docs.map(plain);
+        u.settings = st.exists() ? st.data() : {};
+        u.settlements = se.docs.map(plain);
+      }));
+      return users;
+    },
+
+    updateSettlement: (uid, id, patch) => F.updateDoc(F.doc(col(uid, 'settlements'), id), patch)
   };
 }
 

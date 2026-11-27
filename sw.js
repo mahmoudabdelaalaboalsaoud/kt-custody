@@ -1,8 +1,10 @@
-// Service Worker — يخلّي التطبيق يفتح بسرعة وبدون إنترنت
-const V = 'kt-custody-v2';
+// Service Worker — التطبيق يفتح فوراً وبدون إنترنت
+// ⚠ غيّر رقم النسخة تحت مع كل تحديث للملفات علشان الكاش يتجدد ويظهر تنبيه "نسخة جديدة"
+const V = 'kt-custody-v3';
 const SHELL = [
   '/', '/index.html', '/styles.css', '/app.js', '/fb.js', '/firebase-config.js',
-  '/manifest.webmanifest', '/icons/icon.svg', '/icons/icon-192.png', '/icons/icon-512.png'
+  '/manifest.webmanifest', '/icons/icon.svg', '/icons/icon-192.png', '/icons/icon-512.png',
+  '/fonts/cairo-arabic-wght-normal.woff2', '/fonts/cairo-latin-wght-normal.woff2'
 ];
 const FB = 'https://www.gstatic.com/firebasejs/10.14.1/';
 const SDK = ['firebase-app.js', 'firebase-auth.js', 'firebase-firestore.js'].map(f => FB + f);
@@ -31,7 +33,7 @@ self.addEventListener('fetch', e => {
   const url = new URL(req.url);
 
   // مكتبات فايربيس من gstatic: كاش أولاً
-  if (url.hostname === 'www.gstatic.com') {
+  if (url.hostname === 'www.gstatic.com' && url.pathname.startsWith('/firebasejs/')) {
     e.respondWith((async () => {
       const c = await caches.open(V);
       const hit = await c.match(req);

@@ -1,28 +1,29 @@
-# عهدة كيم تيك
+# عهدة كيم تيك (v2)
 
-تطبيق PWA لتسجيل مصاريف العهدة (مواصلات / إفطار / أخرى) وعمل كشف تصفية للمحاسبين.
+تطبيق PWA لتسجيل مصاريف العهدة (مواصلات / إفطار / أخرى) وعمل كشف تصفية للمحاسبين، مع لوحة إدارة.
 Vanilla JS + Firebase (Auth + Firestore) — بدون build، يترفع على Vercel مباشرة.
 
-## 1) فايربيس
-1. أنشئ مشروع في Firebase Console.
-2. Authentication → Sign-in method → فعّل **Email/Password**.
-3. Firestore Database → Create database (production mode)، وبعدين Rules → الصق محتوى `firestore.rules` → Publish.
-4. Project settings → Your apps → Web (`</>`) → انسخ `firebaseConfig` والصقه في `firebase-config.js`.
+## الإعداد (مرة واحدة)
+1. Firebase → Authentication → فعّل **Email/Password** و **Google**.
+2. Firestore Database → Rules → الصق محتوى `firestore.rules` → **Publish** (مهم: القواعد اتغيرت في v2).
+3. `firebase-config.js` فيه إعدادات مشروعك.
+4. Authentication → Settings → Authorized domains → ضيف دومين Vercel.
 
-## 2) الرفع من Termux
+## لوحة الأدمن
+الأدمن = حساب له مستند في مجموعة `admins`.
+1. افتح التطبيق بحسابك → الإعدادات → اضغط على سطر **معرّف الحساب** لنسخ الـ UID.
+2. Firebase Console → Firestore → **Start collection** → Collection ID: `admins`.
+3. Document ID: الصق الـ UID. أضف أي حقل (مثلاً `role` = `admin`) → Save.
+4. اقفل التطبيق وافتحه تاني: هيظهر تبويب **الإدارة**.
+
+اللوحة بتعرض كل الموظفين اللي سجّلوا دخول، أرصدتهم، توزيع المصروفات، والكشوف اللي منتظرة الاعتماد (فتح الكشف → **اعتماد**).
+الموظف الجديد بيظهر بعد أول تسجيل دخول له بعد التحديث.
+
+## الرفع
 ```bash
-cd ~/kt-custody
-git init && git add . && git commit -m "init"
-git branch -M main
-git remote add origin https://github.com/USERNAME/kt-custody.git
-git push -u origin main
+git add . && git commit -m "v2" && git push
 ```
+Vercel بيعمل Deploy لوحده.
 
-## 3) Vercel
-Add New → Project → اختار الريبو → Framework Preset: **Other** (من غير Build Command) → Deploy.
-
-## 4) التثبيت
-افتح الرابط من كروم → قائمة ⋮ → **Add to Home screen / Install app**.
-
-## التحديث
-عدّل الملفات وارفع بـ git. لو غيّرت ملفات التطبيق غيّر رقم `V` في `sw.js` (مثلاً `kt-custody-v2`) علشان الكاش يتجدد.
+## التحديثات
+مع كل تعديل في الملفات غيّر رقم النسخة `V` في `sw.js` (مثلاً `kt-custody-v4`). المستخدمين هيظهرلهم تنبيه «في نسخة جديدة — تحديث».
