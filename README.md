@@ -10,7 +10,10 @@ Vanilla JS + Firebase (Auth + Firestore) — بدون build، يترفع على 
 4. Authentication → Settings → Authorized domains → ضيف دومين Vercel.
 
 ## لوحة الأدمن
-الأدمن = حساب له مستند في مجموعة `admins`.
+الأدمن تلقائياً = `mahmoudabdelaalaboalsaoud@gmail.com` (ادخل بزر **الدخول بحساب جوجل** علشان الإيميل يكون مؤكَّد).
+لإضافة أدمن تاني: حط إيميله في `firestore.rules` و`ADMIN_EMAILS` في `app.js`، أو استخدم الطريقة اليدوية تحت.
+
+طريقة يدوية: الأدمن = حساب له مستند في مجموعة `admins`.
 1. افتح التطبيق بحسابك → الإعدادات → اضغط على سطر **معرّف الحساب** لنسخ الـ UID.
 2. Firebase Console → Firestore → **Start collection** → Collection ID: `admins`.
 3. Document ID: الصق الـ UID. أضف أي حقل (مثلاً `role` = `admin`) → Save.

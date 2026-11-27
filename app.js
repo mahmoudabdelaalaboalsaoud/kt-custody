@@ -1,7 +1,8 @@
 // عهدة كيم تيك — الإصدار 2
 import { configured, api } from './fb.js';
 
-const APP_V = '2.0.0';
+const APP_V = '2.0.1';
+const ADMIN_EMAILS = ['mahmoudabdelaalaboalsaoud@gmail.com']; // للعرض فقط — الحماية الفعلية في firestore.rules
 
 /* ============ أدوات صغيرة ============ */
 const $ = (s, r = document) => r.querySelector(s);
@@ -951,7 +952,9 @@ else {
     if (user) {
       startWatchers(user.uid);
       api.touchProfile(user.uid, { email: user.email || '', name: user.displayName || '', lastSeen: Date.now() }).catch(() => {});
-      api.isAdmin(user.uid).then(v => { if (S.user && S.user.uid === user.uid) { S.isAdmin = v; renderSoon(); } });
+      const byMail = ADMIN_EMAILS.includes((user.email || '').toLowerCase()) && user.emailVerified !== false;
+      if (byMail) S.isAdmin = true;
+      api.isAdmin(user.uid).then(v => { if (S.user && S.user.uid === user.uid) { S.isAdmin = v || byMail; renderSoon(); } });
       runShortcut();
     }
     render();

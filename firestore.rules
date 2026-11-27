@@ -4,9 +4,14 @@ service cloud.firestore {
 
     function signedIn() { return request.auth != null; }
 
-    // الأدمن = حساب له مستند في admins/{uid} (يتضاف يدوي من Firebase Console)
+    // الأدمن = إيميل محمود (لازم يكون مؤكَّد — دخول جوجل بيكون مؤكَّد تلقائي)
+    // أو أي حساب له مستند في admins/{uid}
     function isAdmin() {
-      return signedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
+      return signedIn() && (
+        (request.auth.token.email_verified == true
+          && request.auth.token.email.lower() == 'mahmoudabdelaalaboalsaoud@gmail.com')
+        || exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
     }
 
     match /admins/{id} {
