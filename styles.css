@@ -38,6 +38,9 @@ input,select,textarea{font:inherit;color:inherit}
 .login .btn{margin-top:10px}
 .err{background:rgba(185,28,28,.1);color:var(--bad);padding:10px 12px;border-radius:12px;margin-top:10px;font-size:14px}
 .ok-msg{background:var(--pri-soft);color:var(--pri);padding:10px 12px;border-radius:12px;margin-top:10px;font-size:14px}
+.gbtn{background:#fff;color:#1f2937;border-color:var(--line)}
+.or{display:flex;align-items:center;gap:10px;color:var(--mut);font-size:13px;margin:16px 0 2px}
+.or::before,.or::after{content:"";flex:1;height:1px;background:var(--line)}
 .link{color:var(--pri);font-weight:600;font-size:14px}
 .login .link{display:block;margin:14px auto 0}
 

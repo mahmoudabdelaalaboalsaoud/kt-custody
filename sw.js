@@ -1,5 +1,5 @@
 // Service Worker — يخلّي التطبيق يفتح بسرعة وبدون إنترنت
-const V = 'kt-custody-v1';
+const V = 'kt-custody-v2';
 const SHELL = [
   '/', '/index.html', '/styles.css', '/app.js', '/fb.js', '/firebase-config.js',
   '/manifest.webmanifest', '/icons/icon.svg', '/icons/icon-192.png', '/icons/icon-512.png'

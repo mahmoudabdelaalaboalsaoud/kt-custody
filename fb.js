@@ -37,6 +37,7 @@ if (configured) {
     onAuth: cb => A.onAuthStateChanged(auth, cb),
     login: (e, p) => A.signInWithEmailAndPassword(auth, e, p),
     register: (e, p) => A.createUserWithEmailAndPassword(auth, e, p),
+    google: () => A.signInWithPopup(auth, new A.GoogleAuthProvider()),
     logout: () => A.signOut(auth),
     reset: e => A.sendPasswordResetEmail(auth, e),
 

@@ -129,6 +129,10 @@ function loginView() {
   <h1>عهدة كيم تيك</h1>
   <p class="mut">سجّل دخولك علشان بياناتك تتحفظ وتتزامن على كل أجهزتك</p>
   <form id="loginForm" novalidate>
+    <button class="btn block gbtn" type="button" data-act="google">
+      <svg viewBox="0 0 48 48" width="22" height="22" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9.1 3.6l6.8-6.8C35.8 2.4 30.3 0 24 0 14.6 0 6.5 5.4 2.6 13.2l7.9 6.1C12.4 13.6 17.7 9.5 24 9.5z"/><path fill="#4285F4" d="M46.5 24.5c0-1.6-.1-3.1-.4-4.5H24v9h12.7c-.6 3-2.3 5.5-4.8 7.2l7.5 5.8c4.4-4.1 7.1-10.1 7.1-17.5z"/><path fill="#FBBC05" d="M10.5 28.7c-.5-1.4-.8-3-.8-4.7s.3-3.2.8-4.7l-7.9-6.1C.9 16.4 0 20.1 0 24s.9 7.6 2.6 10.8l7.9-6.1z"/><path fill="#34A853" d="M24 48c6.5 0 11.9-2.1 15.9-5.8l-7.5-5.8c-2.1 1.4-4.9 2.3-8.4 2.3-6.3 0-11.6-4.1-13.5-9.8l-7.9 6.1C6.5 42.6 14.6 48 24 48z"/></svg>
+      الدخول بحساب جوجل</button>
+    <div class="or"><span>أو بالإيميل</span></div>
     <input class="inp" type="email" id="lEmail" placeholder="الإيميل" autocomplete="username" inputmode="email" dir="ltr">
     <input class="inp" type="password" id="lPass" placeholder="كلمة السر" autocomplete="current-password" dir="ltr">
     <div id="lErr" class="err" hidden></div>
@@ -582,6 +586,13 @@ const ACTIONS = {
     render();
   },
   register: () => doAuth('register'),
+  google: async () => {
+    try { await api.google(); }
+    catch (e) {
+      if (e && (e.code === 'auth/popup-closed-by-user' || e.code === 'auth/cancelled-popup-request')) return;
+      loginMsg(authMsg(e), true);
+    }
+  },
   reset: async () => {
     const email = $('#lEmail').value.trim();
     if (!email) return loginMsg('اكتب الإيميل الأول', true);
@@ -617,6 +628,8 @@ function authMsg(e) {
     'auth/weak-password': 'كلمة السر ضعيفة (6 حروف أو أرقام على الأقل)',
     'auth/network-request-failed': 'مفيش إنترنت',
     'auth/too-many-requests': 'محاولات كتير — استنى شوية وجرّب تاني',
+    'auth/unauthorized-domain': 'الدومين ده مش مضاف في Firebase → Authorized domains',
+    'auth/popup-blocked': 'المتصفح منع نافذة جوجل — اسمح بالنوافذ المنبثقة وجرّب تاني',
     'auth/operation-not-allowed': 'فعّل Email/Password من Firebase → Authentication'
   };
   return m[e && e.code] || ('حصل خطأ: ' + ((e && (e.code || e.message)) || ''));
