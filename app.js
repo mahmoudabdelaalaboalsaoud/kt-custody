@@ -1,7 +1,7 @@
 // عهدة كيم تيك — الإصدار 2
 import { configured, api } from './fb.js';
 
-const APP_V = '2.0.1';
+const APP_V = '2.1.0';
 const ADMIN_EMAILS = ['mahmoudabdelaalaboalsaoud@gmail.com']; // للعرض فقط — الحماية الفعلية في firestore.rules
 
 /* ============ أدوات صغيرة ============ */
@@ -65,7 +65,8 @@ const ICONS = {
   refresh: '<path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/>',
   copy: '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/>',
   chev: '<path d="M9 6l6 6-6 6"/>',
-  phone: '<rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M11 18.5h2"/>'
+  phone: '<rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M11 18.5h2"/>',
+  image: '<rect x="3" y="4" width="18" height="16" rx="2.5"/><circle cx="9" cy="10" r="1.6"/><path d="M21 16l-5-5-9 9"/>'
 };
 const ic = (n, s = 22) => `<svg class="ic" viewBox="0 0 24 24" width="${s}" height="${s}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[n] || ''}</svg>`;
 
@@ -291,6 +292,7 @@ function settleView() {
   </div>
   <div class="btns">
     <button class="btn" data-act="preview" ${has ? '' : 'disabled'}>${ic('printer', 22)}<span>كشف / PDF</span></button>
+    <button class="btn" data-act="img" ${has ? '' : 'disabled'}>${ic('image', 22)}<span>صورة</span></button>
     <button class="btn" data-act="wa" ${has ? '' : 'disabled'}>${ic('send', 22)}<span>واتساب</span></button>
     <button class="btn" data-act="csv" ${has ? '' : 'disabled'}>${ic('download', 22)}<span>Excel</span></button>
   </div>
@@ -457,6 +459,7 @@ function showStatement(d) {
     <button class="btn" data-act="closeSheet">${ic('x', 18)} إغلاق</button><div class="grow"></div>
     ${canApprove ? `<button class="btn ${d.status === 'approved' ? '' : 'pri'}" data-act="approve">${ic('check', 18)} ${d.status === 'approved' ? 'إلغاء الاعتماد' : 'اعتماد'}</button>` : ''}
     <button class="btn ${canApprove ? '' : 'pri'}" data-act="print">${ic('printer', 18)} طباعة / PDF</button>
+    <button class="btn" data-act="img">${ic('image', 18)} صورة</button>
     <button class="btn" data-act="wa">${ic('send', 18)} واتساب</button>
     <button class="btn" data-act="csv">${ic('download', 18)} Excel</button></div>
     <div class="st-scroll">${statementHtml(d)}</div>`;
@@ -509,6 +512,49 @@ function csvFor(d) {
     ['', '', '', '', '', 'مواصلات', d.trip], ['', '', '', '', '', 'إفطار', d.meal], ['', '', '', '', '', 'أخرى', d.other],
     ['', '', '', '', '', 'إجمالي المصروفات', d.spent], ['', '', '', '', '', 'الرصيد النهائي', d.closing]);
   return '﻿' + rows.map(r => r.map(q).join(',')).join('\r\n');
+}
+// تحويل الكشف لصورة PNG (المكتبة بتتحمّل أول مرة بس وبتتخزن للأوفلاين)
+let h2cP;
+const loadH2C = () => h2cP || (h2cP = new Promise((res, rej) => {
+  if (window.html2canvas) return res(window.html2canvas);
+  const s = document.createElement('script');
+  s.src = '/vendor/html2canvas.min.js';
+  s.onload = () => res(window.html2canvas);
+  s.onerror = () => { h2cP = null; rej(new Error('تعذر تحميل أداة الصورة')); };
+  document.head.appendChild(s);
+}));
+async function statementImage(d) {
+  const h2c = await loadH2C();
+  if (document.fonts && document.fonts.ready) await document.fonts.ready;
+  // نصوّر نسخة بعرض ثابت (A4 تقريباً) علشان الصورة تطلع واضحة ومرتبة على أي موبايل
+  const host = document.createElement('div');
+  host.style.cssText = 'position:fixed;left:-10000px;top:0;width:794px;background:#fff;direction:rtl';
+  host.innerHTML = statementHtml(d);
+  const paper = host.firstElementChild;
+  paper.style.cssText = 'box-shadow:none;border-radius:0;max-width:none;width:794px;padding:28px 30px';
+  document.body.appendChild(host);
+  try {
+    const canvas = await h2c(paper, { scale: 2, backgroundColor: '#ffffff', useCORS: true, logging: false });
+    return await new Promise((res, rej) => canvas.toBlob(b => b ? res(b) : rej(new Error('تعذر إنشاء الصورة')), 'image/png'));
+  } finally { host.remove(); }
+}
+async function saveStatementImage() {
+  const d = stmtDraft();
+  toast('جارٍ تجهيز الصورة…', null, 8000);
+  try {
+    const blob = await statementImage(d);
+    const name = `kashf-ohda-${d.number ? pad4(d.number) : 'draft'}-${d.end}.png`;
+    const file = new File([blob], name, { type: 'image/png' });
+    if (navigator.canShare && navigator.canShare({ files: [file] })) {
+      try { await navigator.share({ files: [file], title: 'كشف تصفية العهدة' }); $('#toast').classList.remove('show'); return; }
+      catch (e) { if (e && e.name === 'AbortError') { $('#toast').classList.remove('show'); return; } }
+    }
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob); a.download = name;
+    document.body.appendChild(a); a.click();
+    setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1500);
+    toast('اتحفظت الصورة ✓');
+  } catch (e) { toast('تعذر تحويل الكشف لصورة: ' + (e.message || e)); }
 }
 function download(name, text, mime) {
   const a = document.createElement('a');
@@ -774,6 +820,7 @@ const ACTIONS = {
   preview: () => showStatement(draftData()),
   viewSt: el => { const s = S.settlements.find(x => x.id === el.dataset.id); if (s) showStatement({ ...s, _uid: S.user.uid }); },
   print: () => window.print(),
+  img: () => saveStatementImage(),
   wa: () => shareText(waText(stmtDraft())),
   csv: () => { const d = stmtDraft(); download(csvName(d), csvFor(d), 'text/csv;charset=utf-8'); },
   settle: () => openSettleConfirm(),
