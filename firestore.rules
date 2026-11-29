@@ -29,6 +29,11 @@ service cloud.firestore {
         allow write: if signedIn() && request.auth.uid == uid;
       }
 
+      match /visits/{id} {
+        allow read: if signedIn() && (request.auth.uid == uid || isAdmin());
+        allow write: if signedIn() && request.auth.uid == uid;
+      }
+
       match /meta/{id} {
         allow read: if signedIn() && (request.auth.uid == uid || isAdmin());
         allow write: if signedIn() && request.auth.uid == uid;

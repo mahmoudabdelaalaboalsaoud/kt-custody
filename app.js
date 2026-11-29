@@ -1,7 +1,7 @@
 // عهدة كيم تيك — الإصدار 2
 import { configured, api } from './fb.js';
 
-const APP_V = '2.1.0';
+const APP_V = '2.2.0';
 const ADMIN_EMAILS = ['mahmoudabdelaalaboalsaoud@gmail.com']; // للعرض فقط — الحماية الفعلية في firestore.rules
 
 /* ============ أدوات صغيرة ============ */
@@ -66,7 +66,8 @@ const ICONS = {
   copy: '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/>',
   chev: '<path d="M9 6l6 6-6 6"/>',
   phone: '<rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M11 18.5h2"/>',
-  image: '<rect x="3" y="4" width="18" height="16" rx="2.5"/><circle cx="9" cy="10" r="1.6"/><path d="M21 16l-5-5-9 9"/>'
+  image: '<rect x="3" y="4" width="18" height="16" rx="2.5"/><circle cx="9" cy="10" r="1.6"/><path d="M21 16l-5-5-9 9"/>',
+  pin: '<path d="M12 21s7-5.5 7-11a7 7 0 1 0-14 0c0 5.5 7 11 7 11z"/><circle cx="12" cy="10" r="2.5"/>'
 };
 const ic = (n, s = 22) => `<svg class="ic" viewBox="0 0 24 24" width="${s}" height="${s}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[n] || ''}</svg>`;
 
@@ -85,7 +86,8 @@ const S = {
   entries: [], settings: {}, settlements: [],
   tab: 'home', filter: 'all', endDate: '',
   online: navigator.onLine,
-  sync: { e: false, s: false, c: false }, lastSync: 0,
+  sync: { e: false, s: false, c: false, v: false }, lastSync: 0,
+  visits: [], vDate: '', vRange: 'day', editVisit: null,
   err: '', editId: null, stmt: null, settling: false,
   isAdmin: false, adminSel: null, admin: { state: 'idle', users: [], at: 0, err: '' },
   installEvt: null, profSynced: false
@@ -124,7 +126,7 @@ function buildDraft(entries, c, end) {
 const draftData = () => buildDraft(S.entries, cfg(), S.endDate || today());
 
 /* ============ المزامنة ============ */
-const syncState = () => !S.online ? 'off' : (S.sync.e || S.sync.s || S.sync.c) ? 'wait' : 'ok';
+const syncState = () => !S.online ? 'off' : (S.sync.e || S.sync.s || S.sync.c || S.sync.v) ? 'wait' : 'ok';
 const syncBadge = () => {
   const k = syncState();
   return `<button class="sync ${k}" data-act="syncnow" aria-label="حالة المزامنة"><i></i>${{ ok: 'متزامن', wait: 'جارٍ المزامنة…', off: 'أوفلاين' }[k]}</button>`;
@@ -179,9 +181,9 @@ function loginView() {
 
 function mainView() {
   const c = cfg();
-  const tabs = [['home', 'الرئيسية', 'home'], ['log', 'السجل', 'list'], ['settle', 'التصفية', 'receipt']];
+  const tabs = [['home', 'الرئيسية', 'home'], ['log', 'السجل', 'list'], ['visits', 'الزيارات', 'pin'], ['settle', 'التصفية', 'receipt']];
   if (S.isAdmin) tabs.push(['admin', 'الإدارة', 'shield']);
-  const body = S.tab === 'log' ? logView() : S.tab === 'settle' ? settleView()
+  const body = S.tab === 'log' ? logView() : S.tab === 'visits' ? visitsView() : S.tab === 'settle' ? settleView()
     : S.tab === 'admin' && S.isAdmin ? adminView() : homeView();
   return `
   <header class="top"><div class="wrap">
@@ -191,7 +193,7 @@ function mainView() {
     <button class="icon-btn" data-act="settings" aria-label="الإعدادات">${ic('sliders', 20)}</button>
   </div></header>
   <main class="content wrap">${S.err ? `<div class="notice bad">${esc(S.err)}</div>` : ''}${body}</main>
-  ${S.tab === 'log' ? `<button class="fab" data-act="add" data-type="trip" aria-label="إضافة">${ic('plus', 28)}</button>` : ''}
+  ${S.tab === 'log' || S.tab === 'visits' ? `<button class="fab" data-act="${S.tab === 'visits' ? 'vAdd' : 'add'}" data-type="trip" aria-label="إضافة">${ic('plus', 28)}</button>` : ''}
   <nav class="tabs"><div class="wrap" style="--n:${tabs.length}">${tabs.map(([k, l, i]) =>
     `<button data-act="tab" data-tab="${k}" class="${S.tab === k ? 'on' : ''}"><span class="p">${ic(i, 22)}</span><span>${l}</span></button>`).join('')}</div></nav>`;
 }
@@ -227,6 +229,7 @@ function homeView() {
   const recent = [...S.entries].sort(byDesc).slice(0, 6);
   return `
   ${installBanner()}
+  ${dueFollowups().length ? `<button class="notice" data-act="tab" data-tab="visits">${ic('pin', 18)}<span>عندك ${dueFollowups().length} متابعة مستحقة أو متأخرة</span></button>` : ''}
   ${!c.employee ? `<button class="notice" data-act="settings">${ic('user', 18)}<span>اكتب اسمك في الإعدادات علشان يظهر في كشف التصفية</span></button>` : ''}
   <section class="bal ${neg ? 'neg' : ''}">
     <small>${neg ? 'مستحق لك عند الشركة' : 'المتبقي معاك من العهدة'}</small>
@@ -244,6 +247,7 @@ function homeView() {
     <button class="tile" data-act="add" data-type="other"><span class="ib t-other">${ic('bag', 22)}</span><span><b>مصروف آخر</b><small>بند وملاحظة</small></span></button>
     <button class="tile" data-act="add" data-type="custody"><span class="ib t-custody">${ic('wallet', 22)}</span><span><b>استلام عهدة</b><small>فلوس من الشركة</small></span></button>
   </div>
+  <button class="tile" style="margin-top:10px" data-act="vAdd"><span class="ib rs-interested">${ic('pin', 22)}</span><span><b>سجّل زيارة</b><small>العميل · النتيجة · المتابعة</small></span></button>
   ${routes.length ? `<div class="sec"><span>مشاوير متكررة</span></div>
   <div class="chips">${routes.map((r, i) => `<button class="chip" data-act="route" data-i="${i}"><bdi>${esc(r.from)}</bdi> ← <bdi>${esc(r.to)}</bdi> <b>${N(r.amount)}</b></button>`).join('')}</div>` : ''}
   <div class="sec"><span>آخر الحركات</span>${S.entries.length ? '<button class="link" data-act="tab" data-tab="log">عرض الكل</button>' : ''}</div>
@@ -307,6 +311,185 @@ function settleView() {
     : '<div class="empty">لسه ما فيش كشوف سابقة</div>'}`;
 }
 
+/* ============ الزيارات (تقرير النشاط اليومي) ============ */
+const RESULTS = { interested: 'مهتم', quote: 'طلب عرض سعر', won: 'تم البيع', later: 'مؤجل', lost: 'غير مهتم' };
+const PURPOSES = ['زيارة تعريفية', 'عرض منتجات', 'متابعة عرض سعر', 'تحصيل', 'تسليم', 'شكوى / دعم'];
+
+function addDays(s, n) {
+  const [y, m, d] = s.split('-').map(Number), t = new Date(y, m - 1, d + n);
+  return `${t.getFullYear()}-${pad(t.getMonth() + 1)}-${pad(t.getDate())}`;
+}
+const nowHM = () => { const d = new Date(); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+const vSel = () => S.vDate || today();
+function vRangeOf(date, range) {
+  if (range === 'week') return [addDays(date, -6), date];
+  if (range === 'month') return [date.slice(0, 8) + '01', date];
+  return [date, date];
+}
+const visitsIn = (list, a, b) => list.filter(v => v.date >= a && v.date <= b)
+  .sort((x, y) => (x.date < y.date ? -1 : x.date > y.date ? 1 : 0) || (x.time || '').localeCompare(y.time || '') || (x.ts || 0) - (y.ts || 0));
+const dueFollowups = () => S.visits.filter(v => v.followUp && !v.done && v.followUp <= today())
+  .sort((a, b) => (a.followUp < b.followUp ? -1 : 1));
+
+function visitRow(v, opt = {}) {
+  const r = RESULTS[v.result];
+  const sub = [opt.date ? dm(v.date) : '', v.time, v.place, v.person].filter(Boolean).join(' · ');
+  const inner = `<span class="ico rs-${v.result || 'none'}">${ic('pin', 20)}</span>
+    <span class="mid"><b>${esc(v.client || '—')}</b><small>${esc(sub)}</small></span>
+    ${r ? `<span class="pill rs-${v.result}">${r}</span>` : ''}`;
+  return opt.ro ? `<div class="row">${inner}</div>` : `<button class="row" data-act="vEdit" data-id="${esc(v.id)}">${inner}</button>`;
+}
+
+function visitsView() {
+  const date = vSel(), [a, b] = vRangeOf(date, S.vRange), list = visitsIn(S.visits, a, b), due = dueFollowups();
+  const names = { day: 'اليوم', week: 'الأسبوع', month: 'الشهر' };
+  const cnt = {}; list.forEach(v => { if (v.result) cnt[v.result] = (cnt[v.result] || 0) + 1; });
+  const chips = Object.keys(RESULTS).filter(k => cnt[k]).map(k => `<span class="pill rs-${k}">${RESULTS[k]} ${cnt[k]}</span>`).join('');
+  const title = S.vRange === 'day' ? dayLabel(date) : `${dmy(a)} – ${dmy(b)}`;
+  return `
+  <button class="tile main" style="margin-top:6px" data-act="vAdd"><span class="ib">${ic('pin', 26)}</span><span><b>زيارة جديدة</b><small>سجّل العميل والنتيجة في دقيقة</small></span></button>
+  ${due.length ? `<div class="sec"><span>متابعات مستحقة (${due.length})</span></div>
+  <div class="list">${due.slice(0, 8).map(v => `<button class="row" data-act="vEdit" data-id="${esc(v.id)}">
+    <span class="ico rs-later">${ic('pin', 20)}</span>
+    <span class="mid"><b>${esc(v.client)}</b><small>${esc(v.next || 'متابعة')}</small></span>
+    <span class="pill rs-later">${dm(v.followUp)}</span></button>`).join('')}</div>` : ''}
+  <div class="datebar">
+    <button class="icon-btn" data-act="vDay" data-d="-1" aria-label="اليوم السابق">${ic('chev', 20)}</button>
+    <input class="inp" type="date" id="vDate" value="${date}">
+    <button class="icon-btn" data-act="vDay" data-d="1" aria-label="اليوم التالي"><span class="flip" style="display:grid">${ic('chev', 20)}</span></button>
+  </div>
+  ${S.vDate && S.vDate !== today() ? '<div style="text-align:center"><button class="link" data-act="vToday">الرجوع لليوم</button></div>' : ''}
+  <div class="seg" style="grid-template-columns:repeat(3,1fr);margin-top:10px">${[['day', 'يوم'], ['week', 'أسبوع'], ['month', 'شهر']].map(([k, l]) =>
+    `<button class="${S.vRange === k ? 'on' : ''}" data-act="vRange" data-r="${k}">${l}</button>`).join('')}</div>
+  <div class="sec"><span>${esc(title)}</span><span class="mut" style="font-weight:600">${list.length} زيارة</span></div>
+  ${chips ? `<div class="sumchips" style="margin:0 0 8px">${chips}</div>` : ''}
+  ${list.length ? `<div class="list">${list.map(v => visitRow(v, { date: S.vRange !== 'day' })).join('')}</div>`
+    : `<div class="empty">${ic('pin', 40)}<div>مفيش زيارات في الفترة دي</div></div>`}
+  <button class="btn block" style="margin-top:12px" data-act="vReport" ${list.length ? '' : 'disabled'}>${ic('receipt', 20)} تقرير ${names[S.vRange]} (صورة / واتساب / Excel)</button>`;
+}
+
+function openVisitSheet(o = {}) {
+  const v = o.id ? S.visits.find(x => x.id === o.id) : null;
+  if (o.id && !v) return;
+  S.editVisit = v ? v.id : null;
+  const d = {
+    client: v?.client ?? o.client ?? '', place: v?.place ?? o.place ?? '', person: v?.person ?? o.person ?? '',
+    purpose: v?.purpose ?? '', result: v?.result ?? '', note: v?.note ?? '', next: v?.next ?? '', followUp: v?.followUp ?? '',
+    date: v?.date || vSel(), time: v?.time || nowHM()
+  };
+  const uniq = k => [...new Set(S.visits.map(x => x[k]).filter(Boolean))].slice(0, 80);
+  showSheet(`
+  <div class="sheet-h"><b>${v ? 'تعديل زيارة' : 'زيارة جديدة'}</b><button class="icon-btn" data-act="closeSheet" aria-label="إغلاق">${ic('x')}</button></div>
+  <form id="visitForm" autocomplete="off" novalidate>
+    <label class="fld" style="margin-top:4px"><span>العميل / الجهة</span><input class="inp" name="client" list="dl-clients" value="${esc(d.client)}" placeholder="اسم الشركة أو المعمل"></label>
+    <div class="pair">
+      <label class="fld"><span>المكان</span><input class="inp" name="place" list="dl-vplaces" value="${esc(d.place)}" placeholder="العنوان / المنطقة"></label>
+      <label class="fld"><span>قابلت مين</span><input class="inp" name="person" value="${esc(d.person)}" placeholder="الاسم / الوظيفة"></label>
+    </div>
+    <label class="fld"><span>الغرض</span><input class="inp" name="purpose" list="dl-purposes" value="${esc(d.purpose)}" placeholder="زيارة تعريفية، عرض سعر…"></label>
+    <div class="fld"><span>النتيجة</span><div class="reschips">${Object.entries(RESULTS).map(([k, l]) =>
+      `<button type="button" class="chip ${d.result === k ? 'on' : ''}" data-act="vRes" data-r="${k}">${l}</button>`).join('')}</div>
+      <input type="hidden" name="result" value="${esc(d.result)}"></div>
+    <label class="fld"><span>ملاحظات</span><textarea class="inp" name="note" rows="2" placeholder="اللي اتقال / اتفقتوا عليه">${esc(d.note)}</textarea></label>
+    <label class="fld"><span>الخطوة الجاية</span><input class="inp" name="next" value="${esc(d.next)}" placeholder="مثلاً: أبعت عرض سعر"></label>
+    <div class="pair">
+      <label class="fld"><span>موعد المتابعة</span><input class="inp" type="date" name="followUp" value="${esc(d.followUp)}"></label>
+      <label class="fld"><span>الوقت</span><input class="inp" type="time" name="time" value="${esc(d.time)}"></label>
+    </div>
+    <label class="fld"><span>تاريخ الزيارة</span><input class="inp" type="date" name="date" value="${esc(d.date)}"></label>
+    <datalist id="dl-clients">${uniq('client').map(p => `<option value="${esc(p)}">`).join('')}</datalist>
+    <datalist id="dl-vplaces">${uniq('place').map(p => `<option value="${esc(p)}">`).join('')}</datalist>
+    <datalist id="dl-purposes">${[...new Set([...PURPOSES, ...uniq('purpose')])].map(p => `<option value="${esc(p)}">`).join('')}</datalist>
+    <div class="sheet-actions">
+      <button class="btn pri block" type="submit">حفظ</button>
+      ${v && v.followUp && !v.done ? `<button class="btn block" type="button" data-act="vDone">${ic('check', 18)} تمت المتابعة</button>` : ''}
+      ${v ? `<button class="btn block" type="button" data-act="vSame">${ic('plus', 18)} زيارة جديدة لنفس العميل</button>
+      <button class="btn danger block" type="button" data-act="vDel">${ic('trash', 18)} حذف</button>` : ''}
+    </div>
+  </form>`);
+  if (!v) setTimeout(() => $('#visitForm [name=client]')?.focus(), 80);
+}
+
+// لما تختار عميل متسجل قبل كده يملّى المكان والشخص لوحده
+function fillFromClient(name) {
+  const f = $('#visitForm'); if (!f || !name) return;
+  const last = S.visits.find(v => v.client === name); if (!last) return;
+  ['place', 'person'].forEach(k => { const el = f.querySelector(`[name=${k}]`); if (el && !el.value) el.value = last[k] || ''; });
+}
+
+function saveVisit() {
+  const f = $('#visitForm'), g = n => (f.querySelector(`[name=${n}]`)?.value || '').trim();
+  const d = { client: g('client'), place: g('place'), person: g('person'), purpose: g('purpose'), result: g('result'),
+    note: g('note'), next: g('next'), followUp: g('followUp'), date: g('date') || today(), time: g('time') || nowHM() };
+  if (!d.client) return toast('اكتب اسم العميل أو الجهة');
+  const uid = S.user.uid, editing = S.editVisit, old = editing ? S.visits.find(x => x.id === editing) : null;
+  const id = editing || api.newVisitId(uid);
+  api.saveVisit(uid, id, { ...d, done: old?.done || false, ts: old?.ts || Date.now() })
+    .catch(e => toast('تعذر الحفظ: ' + (e.code || e.message)));
+  requestClose();
+  if (!editing) toast('اتسجلت الزيارة ✓', { label: 'سجّل مشوارها', fn: () => openEntrySheet({ type: 'trip', to: d.place || d.client, date: d.date }) }, 6500);
+  else toast('اتحفظت ✓');
+}
+
+function visitsReport(list, meta) {
+  const items = visitsIn(list, meta.a, meta.b), byRes = {};
+  items.forEach(v => { if (v.result) byRes[v.result] = (byRes[v.result] || 0) + 1; });
+  return { kind: 'visits', createdAt: Date.now(), company: meta.company, employee: meta.employee, start: meta.a, end: meta.b,
+    items, byRes, follow: items.filter(v => v.next || v.followUp), count: items.length, clients: new Set(items.map(v => v.client)).size };
+}
+
+function visitsHtml(d) {
+  const multi = d.start !== d.end;
+  const rows = d.items.map((v, k) => `<tr><td>${k + 1}</td><td>${multi ? dm(v.date) + ' ' : ''}${esc(v.time || '')}</td>
+    <td><b>${esc(v.client)}</b>${v.place ? '<br>' + esc(v.place) : ''}</td><td>${esc(v.person)}</td><td>${esc(v.purpose)}</td>
+    <td>${esc(RESULTS[v.result] || '—')}</td><td>${esc(v.note)}</td></tr>`).join('');
+  const chips = Object.keys(RESULTS).filter(k => d.byRes[k]).map(k => `<span class="p-chip">${RESULTS[k]}: ${d.byRes[k]}</span>`).join('');
+  const follow = d.follow.filter(v => v.next || v.followUp);
+  return `<div class="paper">
+    <div class="p-head">
+      <div><h1>${esc(d.company)}</h1><h2>${multi ? 'تقرير الزيارات' : 'تقرير الزيارات اليومي'}</h2></div>
+      <div class="p-meta">تاريخ الإصدار: ${dmyTs(d.createdAt)}</div>
+    </div>
+    <div class="p-info"><span>الموظف: <b>${esc(d.employee || '—')}</b></span>
+      <span>${multi ? `الفترة: من <b>${dmy(d.start)}</b> إلى <b>${dmy(d.end)}</b>` : `التاريخ: <b>${dmy(d.start)}</b>`}</span></div>
+    <div class="p-chips"><span class="p-chip">إجمالي الزيارات: ${d.count}</span><span class="p-chip">عملاء مختلفين: ${d.clients}</span>${chips}</div>
+    <div class="p-title">تفاصيل الزيارات</div>
+    <table class="p-table"><thead><tr><th>م</th><th>الوقت</th><th>العميل / المكان</th><th>الشخص</th><th>الغرض</th><th>النتيجة</th><th>ملاحظات</th></tr></thead>
+      <tbody>${rows || '<tr><td colspan="7">لا توجد زيارات</td></tr>'}</tbody></table>
+    ${follow.length ? `<div class="p-title">الخطوات الجاية والمتابعات</div>
+    <table class="p-table"><thead><tr><th>العميل</th><th>الخطوة الجاية</th><th>موعد المتابعة</th></tr></thead>
+      <tbody>${follow.map(v => `<tr><td>${esc(v.client)}</td><td>${esc(v.next)}</td><td>${v.followUp ? dmy(v.followUp) : '—'}</td></tr>`).join('')}</tbody></table>` : ''}
+  </div>`;
+}
+
+function visitsWa(d) {
+  const multi = d.start !== d.end, L = [];
+  L.push(`*${multi ? 'تقرير الزيارات' : 'تقرير الزيارات اليومي'} — ${d.company}*`);
+  if (d.employee) L.push(`الموظف: ${d.employee}`);
+  L.push(multi ? `الفترة: ${dmy(d.start)} إلى ${dmy(d.end)}` : `التاريخ: ${dmy(d.start)}`);
+  L.push(`عدد الزيارات: ${d.count} (عملاء مختلفين: ${d.clients})`, '');
+  d.items.forEach((v, k) => {
+    L.push(`${k + 1}) ${multi ? dm(v.date) + ' ' : ''}${v.time || ''} — *${v.client}*${v.place ? ` (${v.place})` : ''}`);
+    if (v.person) L.push(`   قابلت: ${v.person}`);
+    if (v.purpose) L.push(`   الغرض: ${v.purpose}`);
+    if (v.result) L.push(`   النتيجة: ${RESULTS[v.result]}`);
+    if (v.note) L.push(`   ملاحظات: ${v.note}`);
+    L.push('');
+  });
+  if (d.follow.length) {
+    L.push('*الخطوات الجاية*');
+    d.follow.forEach(v => L.push(`- ${v.client}: ${v.next || 'متابعة'}${v.followUp ? ` (${dmy(v.followUp)})` : ''}`));
+  }
+  return L.join('\n').trim();
+}
+
+function visitsCsv(d) {
+  const q = v => '"' + String(v ?? '').replace(/"/g, '""') + '"';
+  const rows = [['التاريخ', 'الوقت', 'العميل', 'المكان', 'الشخص', 'الغرض', 'النتيجة', 'ملاحظات', 'الخطوة الجاية', 'موعد المتابعة']];
+  d.items.forEach(v => rows.push([dmy(v.date), v.time, v.client, v.place, v.person, v.purpose, RESULTS[v.result] || '', v.note, v.next, v.followUp ? dmy(v.followUp) : '']));
+  return '﻿' + rows.map(r => r.map(q).join(',')).join('\r\n');
+}
+
 /* ============ لوحة الأدمن ============ */
 async function loadAdmin() {
   if (S.admin.state === 'loading') return;
@@ -328,12 +511,13 @@ function adminCalc() {
     const c = cfgOf(u.settings), entries = u.entries || [], sets = u.settlements || [];
     const st = summarize(entries, c.carry);
     const last = Math.max(0, u.lastSeen || 0, ...entries.map(e => e.ts || 0));
-    return { u, c, st, last, name: c.employee || u.employee || u.name || u.email || 'بدون اسم',
+    return { u, c, st, last, vw: visitsIn(u.visits || [], addDays(today(), -6), today()).length,
+      name: c.employee || u.employee || u.name || u.email || 'بدون اسم',
       pend: sets.filter(s => s.status !== 'approved').map(s => ({ s, u })) };
   }).sort((a, b) => b.last - a.last);
-  const tot = { n: rows.length, closing: 0, spent: 0, trip: 0, meal: 0, other: 0, pending: [] };
+  const tot = { n: rows.length, closing: 0, spent: 0, trip: 0, meal: 0, other: 0, vweek: 0, pending: [] };
   for (const r of rows) {
-    tot.closing += r.st.closing; tot.spent += r.st.spent;
+    tot.closing += r.st.closing; tot.spent += r.st.spent; tot.vweek += r.vw;
     tot.trip += r.st.trip; tot.meal += r.st.meal; tot.other += r.st.other;
     tot.pending.push(...r.pend.map(p => ({ ...p, name: r.name })));
   }
@@ -360,7 +544,7 @@ function adminView() {
   <div class="stats2">
     <div class="stat hl"><small>المتبقي مع الموظفين</small><b>${N(tot.closing)}</b></div>
     <div class="stat"><small>مصروفات مفتوحة</small><b>${N(tot.spent)}</b></div>
-    <div class="stat"><small>عدد الموظفين</small><b>${tot.n}</b></div>
+    <div class="stat"><small>زيارات آخر 7 أيام</small><b>${tot.vweek}</b></div>
     <div class="stat"><small>كشوف تنتظر الاعتماد</small><b>${tot.pending.length}</b></div>
   </div>
   <div class="card"><h3>توزيع المصروفات</h3><div class="bars">${bar('trip', tot.trip)}${bar('meal', tot.meal)}${bar('other', tot.other)}</div></div>
@@ -371,11 +555,11 @@ function adminView() {
       <span class="mid"><b>${esc(p.name)} · كشف ${sn(p.s.number)}</b><small>${dm(p.s.start)} – ${dm(p.s.end)} · ${dmyTs(p.s.createdAt)}</small></span>
       <span class="amt">${N(p.s.spent)}</span></button>`).join('')}</div>`
     : '<div class="empty">مفيش كشوف معلّقة ✓</div>'}
-  <div class="sec"><span>الموظفين</span></div>
+  <div class="sec"><span>الموظفين (${tot.n})</span></div>
   ${rows.length ? `<div class="list">${rows.map(r => `
     <button class="row" data-act="admUser" data-u="${esc(r.u.id)}">
       <span class="av">${esc(initials(r.name))}</span>
-      <span class="mid"><b>${esc(r.name)}</b><small>${r.st.nt + r.st.nm + r.st.no} مصروف · ${r.last ? 'آخر نشاط ' + dmyTs(r.last) : 'لا يوجد نشاط'}</small></span>
+      <span class="mid"><b>${esc(r.name)}</b><small>${r.st.nt + r.st.nm + r.st.no} مصروف · ${r.vw} زيارة/أسبوع · ${r.last ? 'آخر نشاط ' + dmyTs(r.last) : 'لا يوجد نشاط'}</small></span>
       <span class="amt ${r.st.closing < 0 ? '' : 'in'}">${N(r.st.closing)}</span></button>`).join('')}</div>`
     : `<div class="empty">${ic('users', 40)}<div>لسه ما فيش موظفين سجّلوا دخول</div></div>`}`;
 }
@@ -399,9 +583,10 @@ function adminDetail(r) {
     <div class="line tot"><span>إجمالي المصروفات</span>${N(st.spent)}</div>
     <div class="line fin ${neg ? 'neg' : ''}"><span>${neg ? 'مستحق للموظف' : 'المتبقي مع الموظف'}</span><span>${N(Math.abs(st.closing))} ج</span></div>
   </div>
-  <div class="btns" style="grid-template-columns:1fr 1fr">
+  <div class="btns" style="grid-template-columns:repeat(3,1fr)">
     <button class="btn" data-act="admDraft" ${u.entries?.length ? '' : 'disabled'}>${ic('receipt', 22)}<span>كشف مسودة</span></button>
     <button class="btn" data-act="admCsv" ${u.entries?.length ? '' : 'disabled'}>${ic('download', 22)}<span>Excel</span></button>
+    <button class="btn" data-act="admVReport" ${u.visits?.length ? '' : 'disabled'}>${ic('pin', 22)}<span>تقرير الزيارات</span></button>
   </div>
   <div class="sec"><span>الكشوف</span></div>
   ${sets.length ? `<div class="list">${sets.map(s => `
@@ -409,6 +594,8 @@ function adminDetail(r) {
       <span class="ico t-custody">${ic('receipt', 20)}</span>
       <span class="mid"><b>كشف ${sn(s.number)}${stPill(s)}</b><small>${dm(s.start)} – ${dm(s.end)}</small></span>
       <span class="amt">${N(s.spent)}</span></button>`).join('')}</div>` : '<div class="empty">لا توجد كشوف</div>'}
+  <div class="sec"><span>آخر الزيارات</span></div>
+  ${(u.visits || []).length ? `<div class="list">${u.visits.slice(0, 10).map(v => visitRow(v, { ro: true, date: true })).join('')}</div>` : '<div class="empty">لا توجد زيارات</div>'}
   <div class="sec"><span>آخر الحركات المفتوحة</span></div>
   ${entries.length ? `<div class="list">${entries.map(e => rowHtml(e, true, true)).join('')}</div>` : '<div class="empty">لا توجد حركات مفتوحة</div>'}`;
 }
@@ -462,7 +649,7 @@ function showStatement(d) {
     <button class="btn" data-act="img">${ic('image', 18)} صورة</button>
     <button class="btn" data-act="wa">${ic('send', 18)} واتساب</button>
     <button class="btn" data-act="csv">${ic('download', 18)} Excel</button></div>
-    <div class="st-scroll">${statementHtml(d)}</div>`;
+    <div class="st-scroll">${d.kind === 'visits' ? visitsHtml(d) : statementHtml(d)}</div>`;
   el.hidden = false;
   openLayer();
   syncLock();
@@ -529,7 +716,7 @@ async function statementImage(d) {
   // نصوّر نسخة بعرض ثابت (A4 تقريباً) علشان الصورة تطلع واضحة ومرتبة على أي موبايل
   const host = document.createElement('div');
   host.style.cssText = 'position:fixed;left:-10000px;top:0;width:794px;background:#fff;direction:rtl';
-  host.innerHTML = statementHtml(d);
+  host.innerHTML = d.kind === 'visits' ? visitsHtml(d) : statementHtml(d);
   const paper = host.firstElementChild;
   paper.style.cssText = 'box-shadow:none;border-radius:0;max-width:none;width:794px;padding:28px 30px';
   document.body.appendChild(host);
@@ -543,7 +730,7 @@ async function saveStatementImage() {
   toast('جارٍ تجهيز الصورة…', null, 8000);
   try {
     const blob = await statementImage(d);
-    const name = `kashf-ohda-${d.number ? pad4(d.number) : 'draft'}-${d.end}.png`;
+    const name = fileBase(d) + '.png';
     const file = new File([blob], name, { type: 'image/png' });
     if (navigator.canShare && navigator.canShare({ files: [file] })) {
       try { await navigator.share({ files: [file], title: 'كشف تصفية العهدة' }); $('#toast').classList.remove('show'); return; }
@@ -563,7 +750,9 @@ function download(name, text, mime) {
   document.body.appendChild(a); a.click();
   setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1500);
 }
-const csvName = d => `kashf-ohda-${d.number ? pad4(d.number) : 'draft'}-${d.end}.csv`;
+const fileBase = d => d.kind === 'visits' ? `taqrir-ziyarat-${d.start}${d.end !== d.start ? '_' + d.end : ''}`
+  : `kashf-ohda-${d.number ? pad4(d.number) : 'draft'}-${d.end}`;
+const csvName = d => fileBase(d) + '.csv';
 
 /* ============ الطبقات (شيت / كشف) + زر الرجوع ============ */
 let pushed = false;
@@ -821,8 +1010,50 @@ const ACTIONS = {
   viewSt: el => { const s = S.settlements.find(x => x.id === el.dataset.id); if (s) showStatement({ ...s, _uid: S.user.uid }); },
   print: () => window.print(),
   img: () => saveStatementImage(),
-  wa: () => shareText(waText(stmtDraft())),
-  csv: () => { const d = stmtDraft(); download(csvName(d), csvFor(d), 'text/csv;charset=utf-8'); },
+  wa: () => { const d = stmtDraft(); shareText(d.kind === 'visits' ? visitsWa(d) : waText(d)); },
+  csv: () => { const d = stmtDraft(); download(csvName(d), d.kind === 'visits' ? visitsCsv(d) : csvFor(d), 'text/csv;charset=utf-8'); },
+
+  /* --- الزيارات --- */
+  vAdd: () => openVisitSheet(),
+  vEdit: el => openVisitSheet({ id: el.dataset.id }),
+  vRes: el => {
+    const f = $('#visitForm'), inp = f.querySelector('[name=result]'), k = el.dataset.r;
+    inp.value = inp.value === k ? '' : k;
+    $$('.reschips .chip', f).forEach(b => b.classList.toggle('on', b.dataset.r === inp.value));
+  },
+  vDay: el => { S.vDate = addDays(vSel(), +el.dataset.d); render(); },
+  vToday: () => { S.vDate = ''; render(); },
+  vRange: el => { S.vRange = el.dataset.r; render(); },
+  vReport: () => {
+    const [a, b] = vRangeOf(vSel(), S.vRange), c = cfg();
+    showStatement(visitsReport(S.visits, { company: c.company, employee: c.employee || S.user.email || '', a, b }));
+  },
+  vDone: () => {
+    const v = S.visits.find(x => x.id === S.editVisit); if (!v) return;
+    const { id, ...rest } = v;
+    api.saveVisit(S.user.uid, id, { ...rest, done: true }).catch(e => toast('تعذر الحفظ: ' + (e.code || e.message)));
+    requestClose(); toast('تمت المتابعة ✓');
+  },
+  vSame: () => {
+    const v = S.visits.find(x => x.id === S.editVisit); if (!v) return;
+    openVisitSheet({ client: v.client, place: v.place, person: v.person });
+  },
+  vDel: el => {
+    if (!el.dataset.arm) {
+      el.dataset.arm = '1'; el.lastChild.textContent = ' اضغط تاني للتأكيد';
+      setTimeout(() => { if (el.isConnected) { delete el.dataset.arm; el.lastChild.textContent = ' حذف'; } }, 3000);
+      return;
+    }
+    const v = S.visits.find(x => x.id === S.editVisit); if (!v) return;
+    const { id, ...rest } = v, uid = S.user.uid;
+    api.removeVisit(uid, id).catch(e => toast('تعذر الحذف: ' + (e.code || e.message)));
+    requestClose();
+    toast('اتحذفت الزيارة', { label: 'تراجع', fn: () => api.saveVisit(uid, id, rest).catch(() => {}) });
+  },
+  admVReport: () => {
+    const u = adminUser(S.adminSel); if (!u) return;
+    showStatement(visitsReport(u.visits || [], { company: cfgOf(u.settings).company, employee: adminName(u), a: addDays(today(), -6), b: today() }));
+  },
   settle: () => openSettleConfirm(),
   confirmSettle: () => {
     if (S.settling) return;
@@ -901,10 +1132,13 @@ document.addEventListener('submit', ev => {
   const id = ev.target.id;
   if (id === 'entryForm') saveEntry(false);
   else if (id === 'settingsForm') saveSettings();
+  else if (id === 'visitForm') saveVisit();
   else if (id === 'loginForm') doAuth('login');
 });
 document.addEventListener('change', ev => {
   if (ev.target.id === 'endDate') { S.endDate = ev.target.value || ''; render(); }
+  else if (ev.target.id === 'vDate') { S.vDate = ev.target.value || ''; render(); }
+  else if (ev.target.name === 'client' && ev.target.closest('#visitForm')) fillFromClient(ev.target.value.trim());
 });
 
 /* ============ الدخول ============ */
@@ -953,13 +1187,14 @@ function startWatchers(uid) {
       renderSoon();
     }, watchErr),
     api.watchEntries(uid, (list, info) => { S.entries = list; noteSync('e', info); S.err = ''; renderSoon(); }, watchErr),
-    api.watchSettlements(uid, (list, info) => { S.settlements = list; noteSync('c', info); renderSoon(); }, watchErr)
+    api.watchSettlements(uid, (list, info) => { S.settlements = list; noteSync('c', info); renderSoon(); }, watchErr),
+    api.watchVisits(uid, (list, info) => { S.visits = list; noteSync('v', info); renderSoon(); }, watchErr)
   ];
 }
 function stopWatchers() {
   unsubs.forEach(u => { try { u(); } catch (e) { /* ignore */ } });
   unsubs = []; S.entries = []; S.settings = {}; S.settlements = [];
-  S.sync = { e: false, s: false, c: false }; S.isAdmin = false; S.adminSel = null;
+  S.sync = { e: false, s: false, c: false, v: false }; S.visits = []; S.isAdmin = false; S.adminSel = null;
   S.admin = { state: 'idle', users: [], at: 0, err: '' }; S.profSynced = false;
 }
 

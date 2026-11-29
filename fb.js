@@ -62,6 +62,16 @@ if (configured) {
         s => cb(s.docs.map(plain), info(s)), onErr
       ),
 
+    // الزيارات (تقرير النشاط اليومي)
+    watchVisits: (uid, cb, onErr) =>
+      F.onSnapshot(
+        F.query(col(uid, 'visits'), F.orderBy('date', 'desc'), F.limit(300)), META,
+        s => cb(s.docs.map(plain), info(s)), onErr
+      ),
+    newVisitId: uid => F.doc(col(uid, 'visits')).id,
+    saveVisit: (uid, id, data) => F.setDoc(F.doc(col(uid, 'visits'), id), data),
+    removeVisit: (uid, id) => F.deleteDoc(F.doc(col(uid, 'visits'), id)),
+
     saveEntry: (uid, id, data) => F.setDoc(F.doc(col(uid, 'entries'), id), data),
     removeEntry: (uid, id) => F.deleteDoc(F.doc(col(uid, 'entries'), id)),
     saveSettings: (uid, patch) => F.setDoc(settingsRef(uid), patch, { merge: true }),
@@ -98,14 +108,16 @@ if (configured) {
       const snap = await F.getDocs(F.collection(db, 'users'));
       const users = snap.docs.map(plain);
       await Promise.all(users.map(async u => {
-        const [e, st, se] = await Promise.all([
+        const [e, st, se, vi] = await Promise.all([
           F.getDocs(F.query(col(u.id, 'entries'), F.where('settled', '==', false))),
           F.getDoc(settingsRef(u.id)),
-          F.getDocs(F.query(col(u.id, 'settlements'), F.orderBy('number', 'desc'), F.limit(30)))
+          F.getDocs(F.query(col(u.id, 'settlements'), F.orderBy('number', 'desc'), F.limit(30))),
+          F.getDocs(F.query(col(u.id, 'visits'), F.orderBy('date', 'desc'), F.limit(80)))
         ]);
         u.entries = e.docs.map(plain);
         u.settings = st.exists() ? st.data() : {};
         u.settlements = se.docs.map(plain);
+        u.visits = vi.docs.map(plain);
       }));
       return users;
     },

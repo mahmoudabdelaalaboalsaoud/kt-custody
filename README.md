@@ -9,6 +9,11 @@ Vanilla JS + Firebase (Auth + Firestore) — بدون build، يترفع على 
 3. `firebase-config.js` فيه إعدادات مشروعك.
 4. Authentication → Settings → Authorized domains → ضيف دومين Vercel.
 
+## الزيارات (تقرير النشاط اليومي)
+تبويب **الزيارات**: سجّل العميل والمكان ومين قابلت والغرض والنتيجة والخطوة الجاية وموعد المتابعة.
+التقرير (يوم / أسبوع / شهر) يطلع صورة أو واتساب أو Excel أو PDF. المتابعات المستحقة بتظهر في الرئيسية.
+بيانات الزيارات في `users/{uid}/visits` — لازم تنشر `firestore.rules` الجديد.
+
 ## لوحة الأدمن
 الأدمن تلقائياً = `mahmoudabdelaalaboalsaoud@gmail.com` (ادخل بزر **الدخول بحساب جوجل** علشان الإيميل يكون مؤكَّد).
 لإضافة أدمن تاني: حط إيميله في `firestore.rules` و`ADMIN_EMAILS` في `app.js`، أو استخدم الطريقة اليدوية تحت.

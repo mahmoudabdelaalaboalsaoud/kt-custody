@@ -203,6 +203,25 @@ textarea.inp{min-height:66px;resize:none}
 .toast.show{opacity:1;transform:none;pointer-events:auto}
 .toast button{color:#5eead4;font-weight:800}
 
+/* ===== الزيارات ===== */
+.rs-interested{background:rgba(21,128,61,.15);color:#15803d}
+.rs-quote{background:rgba(37,99,235,.14);color:#2563eb}
+.rs-won{background:rgba(15,118,110,.2);color:#0f766e}
+.rs-later{background:rgba(180,83,9,.15);color:#b45309}
+.rs-lost{background:rgba(185,28,28,.12);color:#b91c1c}
+.rs-none{background:rgba(100,116,139,.15);color:#64748b}
+@media (prefers-color-scheme:dark){
+  .rs-interested{color:#4ade80}.rs-quote{color:#60a5fa}.rs-won{color:#2dd4bf}.rs-later{color:#fbbf24}.rs-lost{color:#f87171}.rs-none{color:#94a3b8}
+}
+.datebar{display:flex;gap:8px;align-items:center;margin-top:12px}
+.datebar .inp{flex:1;text-align:center;min-height:46px}
+.flip{transform:scaleX(-1)}
+.reschips{display:flex;flex-wrap:wrap;gap:8px;margin-top:2px}
+.sumchips{display:flex;flex-wrap:wrap;gap:6px;margin:12px 2px 0}
+.sumchips .pill{margin:0;padding:3px 11px;font-size:12.5px}
+.p-chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:12px}
+.p-chip{border:1px solid #cbd5e1;border-radius:99px;padding:1px 10px;font-size:12.5px;font-weight:700}
+
 /* ===== لوحة الأدمن ===== */
 .adm-h{display:flex;align-items:center;gap:10px;margin:8px 2px 4px}
 .adm-h h2{margin:0;font-size:20px;font-weight:800;flex:1}
