@@ -224,6 +224,14 @@ function installBanner() {
   return '';
 }
 
+// عدد الأيام من أقدم حركة مفتوحة (غير متصفّاة)
+function staleDays() {
+  const ds = S.entries.filter(e => e.type !== 'custody' && e.date).map(e => e.date).sort();
+  if (!ds.length) return 0;
+  const [y, m, d] = ds[0].split('-').map(Number);
+  return Math.floor((new Date() - new Date(y, m - 1, d)) / 864e5);
+}
+
 function homeView() {
   const c = cfg(), st = summarize(S.entries, c.carry), neg = st.closing < 0;
   const routes = (c.routes || []).slice(0, 6);
@@ -231,6 +239,7 @@ function homeView() {
   return `
   ${installBanner()}
   ${dueFollowups().length ? `<button class="notice" data-act="tab" data-tab="visits">${ic('pin', 18)}<span>عندك ${dueFollowups().length} متابعة مستحقة أو متأخرة</span></button>` : ''}
+  ${staleDays() >= 7 ? `<button class="notice" data-act="tab" data-tab="settle">${ic('receipt', 18)}<span>أقدم حركة مفتوحة من ${staleDays()} يوم — وقت التصفية</span></button>` : ''}
   ${!c.employee ? `<button class="notice" data-act="settings">${ic('user', 18)}<span>اكتب اسمك في الإعدادات علشان يظهر في كشف التصفية</span></button>` : ''}
   <section class="bal ${neg ? 'neg' : ''}">
     <small>${neg ? 'مستحق لك عند الشركة' : 'المتبقي معاك من العهدة'}</small>
