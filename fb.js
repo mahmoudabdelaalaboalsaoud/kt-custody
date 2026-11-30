@@ -122,6 +122,46 @@ if (configured) {
       return users;
     },
 
+    // تقارير شهرية: كل حركات وزيارات الموظفين في فترة (مفتوحة ومصفّاة)
+    adminMonths: async (a, b) => {
+      const snap = await F.getDocs(F.collection(db, 'users'));
+      const users = snap.docs.map(plain);
+      await Promise.all(users.map(async u => {
+        const [st, e, v] = await Promise.all([
+          F.getDoc(settingsRef(u.id)),
+          F.getDocs(F.query(col(u.id, 'entries'), F.where('date', '>=', a), F.where('date', '<=', b))),
+          F.getDocs(F.query(col(u.id, 'visits'), F.where('date', '>=', a), F.where('date', '<=', b)))
+        ]);
+        u.settings = st.exists() ? st.data() : {};
+        u.mEntries = e.docs.map(plain);
+        u.mVisits = v.docs.map(plain);
+      }));
+      return users;
+    },
+
+    /* ---------- نسخة احتياطية ---------- */
+    backupAll: async uid => {
+      const [e, s, v, st] = await Promise.all([
+        F.getDocs(col(uid, 'entries')), F.getDocs(col(uid, 'settlements')),
+        F.getDocs(col(uid, 'visits')), F.getDoc(settingsRef(uid))
+      ]);
+      return { entries: e.docs.map(plain), settlements: s.docs.map(plain), visits: v.docs.map(plain), settings: st.exists() ? st.data() : {} };
+    },
+    // استرجاع: بيكتب بس المستندات الناقصة (الكشوف مش بترجع لأنها محمية)
+    restoreDocs: async (uid, entries, visits) => {
+      let batch = F.writeBatch(db), n = 0;
+      const commits = [];
+      const put = (c, x) => {
+        const { id, ...d } = x;
+        if (n >= 450) { commits.push(batch.commit()); batch = F.writeBatch(db); n = 0; }
+        batch.set(F.doc(col(uid, c), id), d); n++;
+      };
+      entries.forEach(x => put('entries', x));
+      visits.forEach(x => put('visits', x));
+      commits.push(batch.commit());
+      await Promise.all(commits);
+    },
+
     updateSettlement: (uid, id, patch) => F.updateDoc(F.doc(col(uid, 'settlements'), id), patch)
   };
 }

@@ -1,7 +1,7 @@
 // عهدة كيم تيك — الإصدار 2
 import { configured, api } from './fb.js';
 
-const APP_V = '2.2.0';
+const APP_V = '2.3.0';
 const ADMIN_EMAILS = ['mahmoudabdelaalaboalsaoud@gmail.com']; // للعرض فقط — الحماية الفعلية في firestore.rules
 
 /* ============ أدوات صغيرة ============ */
@@ -87,7 +87,8 @@ const S = {
   tab: 'home', filter: 'all', endDate: '',
   online: navigator.onLine,
   sync: { e: false, s: false, c: false, v: false }, lastSync: 0,
-  visits: [], vDate: '', vRange: 'day', editVisit: null,
+  visits: [], vDate: '', vRange: 'day', editVisit: null, vGeo: null,
+  adminPage: 'home', rep: { state: 'idle', ym: '', users: [], at: 0, err: '' }, restore: null,
   err: '', editId: null, stmt: null, settling: false,
   isAdmin: false, adminSel: null, admin: { state: 'idle', users: [], at: 0, err: '' },
   installEvt: null, profSynced: false
@@ -372,6 +373,7 @@ function openVisitSheet(o = {}) {
   const v = o.id ? S.visits.find(x => x.id === o.id) : null;
   if (o.id && !v) return;
   S.editVisit = v ? v.id : null;
+  S.vGeo = v?.geo || null;
   const d = {
     client: v?.client ?? o.client ?? '', place: v?.place ?? o.place ?? '', person: v?.person ?? o.person ?? '',
     purpose: v?.purpose ?? '', result: v?.result ?? '', note: v?.note ?? '', next: v?.next ?? '', followUp: v?.followUp ?? '',
@@ -397,6 +399,7 @@ function openVisitSheet(o = {}) {
       <label class="fld"><span>الوقت</span><input class="inp" type="time" name="time" value="${esc(d.time)}"></label>
     </div>
     <label class="fld"><span>تاريخ الزيارة</span><input class="inp" type="date" name="date" value="${esc(d.date)}"></label>
+    <div class="fld"><span>موقع الزيارة</span><div id="geoBox">${geoBoxHtml()}</div></div>
     <datalist id="dl-clients">${uniq('client').map(p => `<option value="${esc(p)}">`).join('')}</datalist>
     <datalist id="dl-vplaces">${uniq('place').map(p => `<option value="${esc(p)}">`).join('')}</datalist>
     <datalist id="dl-purposes">${[...new Set([...PURPOSES, ...uniq('purpose')])].map(p => `<option value="${esc(p)}">`).join('')}</datalist>
@@ -408,6 +411,7 @@ function openVisitSheet(o = {}) {
     </div>
   </form>`);
   if (!v) setTimeout(() => $('#visitForm [name=client]')?.focus(), 80);
+  if (!v && cfg().autoGeo) getGeo(true);
 }
 
 // لما تختار عميل متسجل قبل كده يملّى المكان والشخص لوحده
@@ -417,10 +421,33 @@ function fillFromClient(name) {
   ['place', 'person'].forEach(k => { const el = f.querySelector(`[name=${k}]`); if (el && !el.value) el.value = last[k] || ''; });
 }
 
+/* --- موقع الزيارة (GPS) --- */
+const mapUrl = g => `https://www.google.com/maps?q=${g.lat},${g.lng}`;
+function geoBoxHtml(busy) {
+  const g = S.vGeo;
+  if (busy) return '<div class="geo">جارٍ تحديد الموقع…</div>';
+  if (g) return `<div class="geo ok">${ic('pin', 18)}<span>تم تسجيل الموقع${g.acc ? ` (±${g.acc} م)` : ''}</span>
+    <a href="${mapUrl(g)}" target="_blank" rel="noopener">فتح الخريطة</a>
+    <button type="button" class="link" data-act="geoClear">مسح</button></div>`;
+  return `<button type="button" class="btn block" data-act="geoGet">${ic('pin', 18)} سجّل موقعي الحالي</button>`;
+}
+function getGeo(silent) {
+  const box = () => $('#geoBox');
+  if (!navigator.geolocation) { if (!silent) toast('الجهاز مش بيدعم تحديد الموقع'); return; }
+  if (box()) box().innerHTML = geoBoxHtml(true);
+  navigator.geolocation.getCurrentPosition(p => {
+    S.vGeo = { lat: +p.coords.latitude.toFixed(6), lng: +p.coords.longitude.toFixed(6), acc: Math.round(p.coords.accuracy || 0) };
+    if (box()) box().innerHTML = geoBoxHtml();
+  }, err => {
+    if (box()) box().innerHTML = geoBoxHtml();
+    if (!silent) toast(err && err.code === 1 ? 'اسمح للموقع من إعدادات المتصفح وجرّب تاني' : 'تعذر تحديد الموقع — جرّب في مكان مفتوح', null, 3500);
+  }, { enableHighAccuracy: true, timeout: 12000, maximumAge: 30000 });
+}
+
 function saveVisit() {
   const f = $('#visitForm'), g = n => (f.querySelector(`[name=${n}]`)?.value || '').trim();
   const d = { client: g('client'), place: g('place'), person: g('person'), purpose: g('purpose'), result: g('result'),
-    note: g('note'), next: g('next'), followUp: g('followUp'), date: g('date') || today(), time: g('time') || nowHM() };
+    note: g('note'), next: g('next'), followUp: g('followUp'), date: g('date') || today(), time: g('time') || nowHM(), geo: S.vGeo || null };
   if (!d.client) return toast('اكتب اسم العميل أو الجهة');
   const uid = S.user.uid, editing = S.editVisit, old = editing ? S.visits.find(x => x.id === editing) : null;
   const id = editing || api.newVisitId(uid);
@@ -441,7 +468,7 @@ function visitsReport(list, meta) {
 function visitsHtml(d) {
   const multi = d.start !== d.end;
   const rows = d.items.map((v, k) => `<tr><td>${k + 1}</td><td>${multi ? dm(v.date) + ' ' : ''}${esc(v.time || '')}</td>
-    <td><b>${esc(v.client)}</b>${v.place ? '<br>' + esc(v.place) : ''}</td><td>${esc(v.person)}</td><td>${esc(v.purpose)}</td>
+    <td><b>${esc(v.client)}</b>${v.place ? '<br>' + esc(v.place) : ''}${v.geo ? `<br><a href="${mapUrl(v.geo)}" style="color:#0f766e">موقع مسجّل</a>` : ''}</td><td>${esc(v.person)}</td><td>${esc(v.purpose)}</td>
     <td>${esc(RESULTS[v.result] || '—')}</td><td>${esc(v.note)}</td></tr>`).join('');
   const chips = Object.keys(RESULTS).filter(k => d.byRes[k]).map(k => `<span class="p-chip">${RESULTS[k]}: ${d.byRes[k]}</span>`).join('');
   const follow = d.follow.filter(v => v.next || v.followUp);
@@ -474,6 +501,7 @@ function visitsWa(d) {
     if (v.purpose) L.push(`   الغرض: ${v.purpose}`);
     if (v.result) L.push(`   النتيجة: ${RESULTS[v.result]}`);
     if (v.note) L.push(`   ملاحظات: ${v.note}`);
+    if (v.geo) L.push(`   الموقع: ${mapUrl(v.geo)}`);
     L.push('');
   });
   if (d.follow.length) {
@@ -485,8 +513,8 @@ function visitsWa(d) {
 
 function visitsCsv(d) {
   const q = v => '"' + String(v ?? '').replace(/"/g, '""') + '"';
-  const rows = [['التاريخ', 'الوقت', 'العميل', 'المكان', 'الشخص', 'الغرض', 'النتيجة', 'ملاحظات', 'الخطوة الجاية', 'موعد المتابعة']];
-  d.items.forEach(v => rows.push([dmy(v.date), v.time, v.client, v.place, v.person, v.purpose, RESULTS[v.result] || '', v.note, v.next, v.followUp ? dmy(v.followUp) : '']));
+  const rows = [['التاريخ', 'الوقت', 'العميل', 'المكان', 'الشخص', 'الغرض', 'النتيجة', 'ملاحظات', 'الخطوة الجاية', 'موعد المتابعة', 'الموقع']];
+  d.items.forEach(v => rows.push([dmy(v.date), v.time, v.client, v.place, v.person, v.purpose, RESULTS[v.result] || '', v.note, v.next, v.followUp ? dmy(v.followUp) : '', v.geo ? mapUrl(v.geo) : '']));
   return '﻿' + rows.map(r => r.map(q).join(',')).join('\r\n');
 }
 
@@ -526,6 +554,7 @@ function adminCalc() {
 }
 
 function adminView() {
+  if (S.adminPage === 'reports') return reportsView();
   const A = S.admin;
   const head = `<div class="adm-h"><h2>لوحة الإدارة</h2>
     <button class="icon-btn" data-act="adminRefresh" aria-label="تحديث">${ic('refresh', 20)}</button></div>`;
@@ -547,6 +576,7 @@ function adminView() {
     <div class="stat"><small>زيارات آخر 7 أيام</small><b>${tot.vweek}</b></div>
     <div class="stat"><small>كشوف تنتظر الاعتماد</small><b>${tot.pending.length}</b></div>
   </div>
+  <button class="btn block" data-act="repOpen">${ic('receipt', 20)} تقارير شهرية وتصدير Excel</button>
   <div class="card"><h3>توزيع المصروفات</h3><div class="bars">${bar('trip', tot.trip)}${bar('meal', tot.meal)}${bar('other', tot.other)}</div></div>
   <div class="sec"><span>كشوف تنتظر الاعتماد</span></div>
   ${tot.pending.length ? `<div class="list">${tot.pending.slice(0, 12).map(p => `
@@ -598,6 +628,190 @@ function adminDetail(r) {
   ${(u.visits || []).length ? `<div class="list">${u.visits.slice(0, 10).map(v => visitRow(v, { ro: true, date: true })).join('')}</div>` : '<div class="empty">لا توجد زيارات</div>'}
   <div class="sec"><span>آخر الحركات المفتوحة</span></div>
   ${entries.length ? `<div class="list">${entries.map(e => rowHtml(e, true, true)).join('')}</div>` : '<div class="empty">لا توجد حركات مفتوحة</div>'}`;
+}
+
+/* ============ تقارير شهرية (أدمن) ============ */
+const MONTHS_AR = ['يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'];
+const ymNow = () => today().slice(0, 7);
+const ymAdd = (ym, n) => { const [y, m] = ym.split('-').map(Number), d = new Date(y, m - 1 + n, 1); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}`; };
+const ymLabel = ym => { const [y, m] = ym.split('-'); return `${MONTHS_AR[+m - 1]} ${y}`; };
+const ymEnd = ym => { const [y, m] = ym.split('-').map(Number); return `${ym}-${pad(new Date(y, m, 0).getDate())}`; };
+const kfmt = n => n >= 10000 ? (n / 1000).toFixed(n >= 100000 ? 0 : 1).replace(/\.0$/, '') + 'k' : fmt(n);
+
+async function loadReports(ym) {
+  const R = S.rep;
+  if (R.state === 'loading') return;
+  R.ym = ym || R.ym || ymNow(); R.state = 'loading'; R.err = ''; render();
+  try {
+    R.users = await api.adminMonths(ymAdd(R.ym, -5) + '-01', ymEnd(R.ym));
+    R.state = 'ready'; R.at = Date.now();
+  } catch (e) {
+    R.state = 'error';
+    R.err = e && e.code === 'permission-denied' ? 'مفيش صلاحية لقراءة بيانات الموظفين'
+      : 'تعذر تحميل التقرير: ' + ((e && (e.code || e.message)) || '');
+  }
+  render();
+}
+
+function repCalc() {
+  const R = S.rep, months = Array.from({ length: 6 }, (_, i) => ymAdd(R.ym, i - 5));
+  const rows = R.users.map(u => {
+    const per = months.map(m => {
+      const es = (u.mEntries || []).filter(e => (e.date || '').startsWith(m));
+      const vs = (u.mVisits || []).filter(v => (v.date || '').startsWith(m));
+      return { m, es, vs, st: summarize(es, 0), nv: vs.length, won: vs.filter(v => v.result === 'won').length };
+    });
+    return { u, name: adminName(u) || 'بدون اسم', per, cur: per[5] };
+  }).filter(r => r.per.some(p => p.es.length || p.nv)).sort((a, b) => b.cur.st.spent - a.cur.st.spent);
+  const tot = months.map((m, i) => ({
+    m, spent: round2(rows.reduce((s, r) => s + r.per[i].st.spent, 0)), nv: rows.reduce((s, r) => s + r.per[i].nv, 0)
+  }));
+  const cur = rows.reduce((t, r) => {
+    t.trip += r.cur.st.trip; t.meal += r.cur.st.meal; t.other += r.cur.st.other; t.won += r.cur.won; return t;
+  }, { trip: 0, meal: 0, other: 0, won: 0 });
+  return { months, rows, tot, cur };
+}
+
+function reportsView() {
+  const R = S.rep;
+  const head = `<button class="back" data-act="repBack">${ic('chev', 18)} رجوع</button>
+    <div class="adm-h"><h2>التقارير الشهرية</h2>
+    <button class="icon-btn" data-act="repReload" aria-label="تحديث">${ic('refresh', 20)}</button></div>`;
+  if (!R.ym) R.ym = ymNow();
+  if (R.state === 'idle' || (R.state === 'loading' && !R.users.length)) return head + '<div class="skel"></div><div class="skel"></div>';
+  if (R.state === 'error') return head + `<div class="notice bad">${esc(R.err)}</div><button class="btn block" data-act="repReload">إعادة المحاولة</button>`;
+  const { months, rows, tot, cur } = repCalc();
+  const max = Math.max(1, ...tot.map(t => t.spent));
+  const nav = `<div class="datebar"><button class="icon-btn" data-act="repMonth" data-d="-1" aria-label="الشهر اللي قبله">${ic('chev', 20)}</button>
+    <b>${ymLabel(R.ym)}</b>
+    <button class="icon-btn flip" data-act="repMonth" data-d="1" aria-label="الشهر اللي بعده" ${R.ym >= ymNow() ? 'disabled' : ''}>${ic('chev', 20)}</button></div>`;
+  const spent = tot[5].spent;
+  return `${head}${nav}
+  <div class="stats2">
+    <div class="stat hl"><small>إجمالي المصروفات</small><b>${N(spent)}</b></div>
+    <div class="stat"><small>مواصلات</small><b>${N(round2(cur.trip))}</b></div>
+    <div class="stat"><small>زيارات</small><b>${tot[5].nv}</b></div>
+    <div class="stat"><small>صفقات تمت</small><b>${cur.won}</b></div>
+  </div>
+  <div class="card"><h3>آخر 6 شهور</h3>
+    <div class="mchart">${tot.map((t, i) => `<div class="mc ${i === 5 ? 'on' : ''}"><em>${t.spent ? kfmt(t.spent) : ''}</em>
+      <div class="mb"><i style="height:${(t.spent / max * 100).toFixed(1)}%"></i></div>
+      <b>${MONTHS_AR[+t.m.slice(5) - 1]}</b><small>${t.nv} زيارة</small></div>`).join('')}</div></div>
+  <button class="btn pri block" data-act="repExport">${ic('download', 20)} تصدير Excel لكل الموظفين</button>
+  <div class="sec"><span>الموظفين — ${ymLabel(R.ym)}</span></div>
+  ${rows.length ? `<div class="list">${rows.map(r => `
+    <div class="row"><span class="av">${esc(initials(r.name))}</span>
+      <span class="mid"><b>${esc(r.name)}</b><small>${r.cur.st.nt + r.cur.st.nm + r.cur.st.no} مصروف · ${r.cur.nv} زيارة${r.cur.won ? ' · ' + r.cur.won + ' صفقة' : ''}</small></span>
+      <span class="amt">${N(r.cur.st.spent)}</span></div>`).join('')}</div>`
+    : '<div class="empty">مفيش نشاط في الفترة دي</div>'}`;
+}
+
+async function loadXLSX() {
+  if (window.XLSX) return window.XLSX;
+  await new Promise((res, rej) => {
+    const s = document.createElement('script');
+    s.src = '/vendor/xlsx.mini.min.js'; s.onload = res;
+    s.onerror = () => rej(new Error('تعذر تحميل أداة Excel — اتأكد من الإنترنت'));
+    document.head.appendChild(s);
+  });
+  return window.XLSX;
+}
+// sheets: [[اسم, [[صف]...], [عرض الأعمدة]]...]
+async function xlsxDownload(name, sheets) {
+  const X = await loadXLSX(), wb = X.utils.book_new();
+  for (const [title, aoa, widths] of sheets) {
+    const ws = X.utils.aoa_to_sheet(aoa);
+    ws['!cols'] = (widths || aoa[0].map(() => 16)).map(w => ({ wch: w }));
+    X.utils.book_append_sheet(wb, ws, title.slice(0, 31));
+  }
+  wb.Workbook = { Views: [{ RTL: true }] };
+  const buf = X.write(wb, { bookType: 'xlsx', type: 'array' });
+  download(name, buf, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+}
+
+async function repExport() {
+  const R = S.rep;
+  if (R.state !== 'ready') return;
+  toast('جارٍ تجهيز ملف Excel…');
+  try {
+    const { months, rows } = repCalc(), ym = R.ym;
+    const sum = [['الموظف', 'مشاوير', 'مواصلات', 'إفطار', 'مصروفات أخرى', 'إجمالي المصروفات', 'زيارات', 'صفقات تمت']];
+    const six = [['الموظف', ...months.map(ymLabel)]];
+    const mov = [['الموظف', 'التاريخ', 'النوع', 'من', 'إلى', 'البند', 'المبلغ', 'ملاحظات']];
+    const vis = [['الموظف', 'التاريخ', 'الوقت', 'العميل', 'المكان', 'الشخص', 'الغرض', 'النتيجة', 'ملاحظات', 'الخطوة الجاية', 'الموقع']];
+    const T = [0, 0, 0, 0, 0, 0, 0, 0];
+    for (const r of rows) {
+      const c = r.cur.st;
+      const line = [c.nt, c.trip, c.meal, c.other, c.spent, r.cur.nv, r.cur.won];
+      line.forEach((v, i) => { T[i + 1] += v; });
+      sum.push([r.name, ...line]);
+      six.push([r.name, ...r.per.map(p => p.st.spent)]);
+      [...r.cur.es].sort(byAsc).forEach(e => { if (e.type !== 'custody') mov.push([r.name, dmy(e.date), TYPES[e.type]?.label || e.type, e.from || '', e.to || '', e.title || '', Number(e.amount) || 0, e.note || '']); });
+      [...r.cur.vs].sort((a, b) => (a.date + (a.time || '')).localeCompare(b.date + (b.time || '')))
+        .forEach(v => vis.push([r.name, dmy(v.date), v.time || '', v.client || '', v.place || '', v.person || '', v.purpose || '', RESULTS[v.result] || '', v.note || '', v.next || '', v.geo ? mapUrl(v.geo) : '']));
+    }
+    sum.push(['الإجمالي', ...T.slice(1).map(round2)]);
+    six.push(['الإجمالي', ...months.map((_, i) => round2(rows.reduce((s, r) => s + r.per[i].st.spent, 0)))]);
+    await xlsxDownload(`taqrir-shahri-${ym}.xlsx`, [
+      ['ملخص ' + ymLabel(ym), sum, [22, 10, 12, 12, 14, 16, 10, 10]],
+      ['آخر 6 شهور', six, [22, ...months.map(() => 14)]],
+      ['حركات الشهر', mov, [20, 12, 12, 16, 16, 16, 10, 30]],
+      ['الزيارات', vis, [20, 12, 8, 20, 20, 18, 16, 14, 30, 24, 40]]
+    ]);
+    toast('اتحفظ ملف Excel ✓');
+  } catch (e) { toast('تعذر التصدير: ' + (e.message || e), null, 3500); }
+}
+
+/* ============ نسخة احتياطية ============ */
+const bkName = ext => `ohda-backup-${today()}.${ext}`;
+async function backupJson() {
+  if (!S.online) toast('مفيش إنترنت — هتتاخد النسخة من اللي محفوظ على الجهاز', null, 3000);
+  try {
+    const b = await api.backupAll(S.user.uid);
+    const data = { app: 'kt-custody', version: APP_V, exportedAt: Date.now(), email: S.user.email || '', ...b };
+    download(bkName('json'), JSON.stringify(data), 'application/json');
+    toast(`اتحفظت النسخة ✓ (${b.entries.length} حركة · ${b.visits.length} زيارة)`, null, 3200);
+  } catch (e) { toast('تعذر عمل النسخة: ' + (e.code || e.message)); }
+}
+async function backupXlsx() {
+  try {
+    const b = await api.backupAll(S.user.uid);
+    const sets = new Map(b.settlements.map(s => [s.id, s]));
+    const ent = [['التاريخ', 'النوع', 'من', 'إلى', 'البند', 'المبلغ', 'ملاحظات', 'الحالة', 'رقم الكشف']];
+    [...b.entries].sort(byAsc).forEach(e => ent.push([dmy(e.date), TYPES[e.type]?.label || e.type, e.from || '', e.to || '', e.title || '',
+      Number(e.amount) || 0, e.note || '', e.settled ? 'مصفّاة' : 'مفتوحة', sets.get(e.settlementId)?.number || '']));
+    const st = [['رقم الكشف', 'من', 'إلى', 'المصروفات', 'الرصيد النهائي', 'الحالة']];
+    [...b.settlements].sort((a, c) => (a.number || 0) - (c.number || 0)).forEach(s =>
+      st.push([s.number, dmy(s.start), dmy(s.end), s.spent, s.closing, s.status === 'approved' ? 'معتمد' : 'منتظر']));
+    const vi = [['التاريخ', 'الوقت', 'العميل', 'المكان', 'الشخص', 'الغرض', 'النتيجة', 'ملاحظات', 'الخطوة الجاية', 'موعد المتابعة', 'الموقع']];
+    [...b.visits].sort((a, c) => (a.date || '').localeCompare(c.date || '')).forEach(v =>
+      vi.push([dmy(v.date), v.time || '', v.client || '', v.place || '', v.person || '', v.purpose || '', RESULTS[v.result] || '',
+        v.note || '', v.next || '', v.followUp ? dmy(v.followUp) : '', v.geo ? mapUrl(v.geo) : '']));
+    await xlsxDownload(bkName('xlsx'), [['الحركات', ent, [12, 12, 16, 16, 16, 10, 30, 10, 10]], ['الكشوف', st, [10, 12, 12, 12, 14, 10]], ['الزيارات', vi, [12, 8, 20, 20, 18, 16, 14, 30, 24, 12, 40]]]);
+    toast('اتحفظت نسخة Excel ✓');
+  } catch (e) { toast('تعذر عمل النسخة: ' + (e.message || e.code || e)); }
+}
+async function restoreFile(file) {
+  try {
+    const j = JSON.parse(await file.text());
+    if (j.app !== 'kt-custody' || !Array.isArray(j.entries)) throw new Error('الملف ده مش نسخة احتياطية من التطبيق');
+    const cur = await api.backupAll(S.user.uid);
+    const haveE = new Set(cur.entries.map(x => x.id)), haveV = new Set(cur.visits.map(x => x.id));
+    const bad = x => !x || !x.id || typeof x.id !== 'string';
+    const entries = j.entries.filter(x => !bad(x) && !haveE.has(x.id));
+    const visits = (j.visits || []).filter(x => !bad(x) && !haveV.has(x.id));
+    S.restore = { entries, visits };
+    showSheet(`
+    <div class="sheet-h"><b>استرجاع نسخة احتياطية</b><button class="icon-btn" data-act="closeSheet" aria-label="إغلاق">${ic('x')}</button></div>
+    <div class="line"><span>تاريخ النسخة</span><span>${j.exportedAt ? dmyTs(j.exportedAt) : '—'}</span></div>
+    <div class="line"><span>حركات ناقصة هتتضاف</span><b>${entries.length}</b></div>
+    <div class="line"><span>زيارات ناقصة هتتضاف</span><b>${visits.length}</b></div>
+    <p class="hint">بيتضاف بس اللي مش موجود عندك — مفيش حاجة موجودة بتتغيّر أو بتتمسح. الكشوف المعتمدة مش بترجع.</p>
+    <div class="sheet-actions">
+      <button class="btn pri block" data-act="restoreGo" ${entries.length + visits.length ? '' : 'disabled'}>${ic('check', 20)} استرجاع</button>
+      <button class="btn block" data-act="closeSheet">إلغاء</button>
+    </div>`);
+  } catch (e) { toast(e instanceof SyntaxError ? 'الملف مش صالح' : (e.message || 'تعذر قراءة الملف'), null, 3500); }
 }
 
 const adminUser = id => S.admin.users.find(u => u.id === id);
@@ -812,12 +1026,14 @@ function openEntrySheet(o = {}) {
     </div>
     <label class="fld" data-only="other"><span>المصروف</span><input class="inp" name="title" list="dl-titles" value="${esc(d.title)}" placeholder="مثلاً: بنزين، شحن، ضيافة"></label>
     <label class="fld"><span>المبلغ</span><div class="amount-w"><input class="inp amount" name="amount" inputmode="decimal" value="${esc(d.amount)}" placeholder="0"><b>ج.م</b></div></label>
+    ${e ? '' : '<label class="chk" data-only="trip"><input type="checkbox" name="round"><span>ذهاب وعودة — يتسجل مشوارين بنفس المبلغ</span></label>'}
     <label class="fld"><span>التاريخ</span><input class="inp" type="date" name="date" value="${esc(d.date)}"></label>
     <label class="fld"><span>ملاحظات (اختياري)</span><textarea class="inp" name="note" rows="2" placeholder="أي تفاصيل تفيد المحاسب">${esc(d.note)}</textarea></label>
     <datalist id="dl-places">${placeList().map(p => `<option value="${esc(p)}">`).join('')}</datalist>
     <datalist id="dl-titles">${titleList().map(p => `<option value="${esc(p)}">`).join('')}</datalist>
     <div class="sheet-actions">
       <button class="btn pri block" type="submit">حفظ</button>
+      ${e && e.type === 'trip' ? `<button class="btn block" type="button" data-act="backTrip">${ic('swap', 18)} سجّل مشوار العودة</button>` : ''}
       ${e ? `<button class="btn danger block" type="button" data-act="del">${ic('trash', 18)} حذف</button>`
         : '<button class="btn block" type="button" data-act="saveMore">حفظ وإضافة آخر</button>'}
     </div>
@@ -848,11 +1064,13 @@ function validate(d) {
   return '';
 }
 
-function bumpRoute(from, to, amount) {
+function bumpRoute(from, to, amount, back) {
   const routes = (cfg().routes || []).map(r => ({ ...r }));
-  const r = routes.find(x => x.from === from && x.to === to);
-  if (r) { r.count = (r.count || 1) + 1; r.amount = amount; r.last = Date.now(); }
-  else routes.push({ from, to, amount, count: 1, last: Date.now() });
+  for (const [f, t] of back ? [[from, to], [to, from]] : [[from, to]]) {
+    const r = routes.find(x => x.from === f && x.to === t);
+    if (r) { r.count = (r.count || 1) + 1; r.amount = amount; r.last = Date.now(); }
+    else routes.push({ from: f, to: t, amount, count: 1, last: Date.now() });
+  }
   routes.sort((a, b) => (b.count - a.count) || (b.last - a.last));
   api.saveSettings(S.user.uid, { routes: routes.slice(0, 40) }).catch(() => {});
 }
@@ -863,11 +1081,15 @@ function saveEntry(more) {
   const uid = S.user.uid, editing = S.editId;
   const old = editing ? S.entries.find(e => e.id === editing) : null;
   const id = editing || api.newId(uid);
-  api.saveEntry(uid, id, { ...d, settled: false, ts: old?.ts || Date.now() })
-    .catch(e => toast('تعذر الحفظ: ' + (e.code || e.message)));
-  if (d.type === 'trip' && !editing) bumpRoute(d.from, d.to, d.amount);
-  if (more && !editing) { openEntrySheet({ type: d.type, from: d.to, date: d.date }); toast('اتحفظ ✓'); }
-  else { requestClose(); toast('اتحفظ ✓'); }
+  const round = !editing && d.type === 'trip' && !!$('#entryForm [name=round]')?.checked;
+  const ts = old?.ts || Date.now();
+  const fail = e => toast('تعذر الحفظ: ' + (e.code || e.message));
+  api.saveEntry(uid, id, { ...d, settled: false, ts }).catch(fail);
+  if (round) api.saveEntry(uid, api.newId(uid), { ...d, from: d.to, to: d.from, settled: false, ts: ts + 1 }).catch(fail);
+  if (d.type === 'trip' && !editing) bumpRoute(d.from, d.to, d.amount, round);
+  const msg = round ? 'اتسجل مشوارين (ذهاب وعودة) ✓' : 'اتحفظ ✓';
+  if (more && !editing) { openEntrySheet({ type: d.type, from: round ? d.from : d.to, date: d.date }); toast(msg); }
+  else { requestClose(); toast(msg); }
 }
 
 /* ============ الإعدادات ============ */
@@ -897,6 +1119,17 @@ function openSettings() {
         <button type="button" class="link" data-act="syncnow">مزامنة الآن</button></div>
       <p class="hint" style="margin-top:4px">${esc(syncLine)}</p>
     </div>
+    <label class="chk"><input type="checkbox" name="autoGeo" ${c.autoGeo ? 'checked' : ''}><span>تسجيل موقع الزيارة تلقائي عند فتح زيارة جديدة</span></label>
+    <div class="card" style="margin-top:10px;padding:12px 14px">
+      <div class="line" style="padding:0"><b>نسخة احتياطية</b></div>
+      <div class="btns" style="grid-template-columns:repeat(3,1fr);margin-top:8px">
+        <button type="button" class="btn" data-act="backupXlsx">${ic('download', 20)}<span>Excel</span></button>
+        <button type="button" class="btn" data-act="backupJson">${ic('download', 20)}<span>JSON</span></button>
+        <button type="button" class="btn" data-act="restorePick">${ic('refresh', 20)}<span>استرجاع</span></button>
+      </div>
+      <input type="file" id="restoreFile" accept=".json,application/json" hidden>
+      <p class="hint" style="margin-top:6px">JSON هو الوحيد اللي ينفع للاسترجاع. Excel للقراءة والأرشيف.</p>
+    </div>
     ${!isStandalone() ? `<button type="button" class="btn block" style="margin-top:10px" data-act="install">${ic('phone', 20)} تثبيت التطبيق</button>` : ''}
     <div class="sheet-actions">
       <button class="btn pri block" type="submit">حفظ</button>
@@ -913,6 +1146,7 @@ function saveSettings() {
   const patch = {
     employee: g('employee'), company: g('company') || DEF.company,
     mealPrice: meal > 0 ? round2(meal) : DEF.mealPrice, phone: g('phone'),
+    autoGeo: !!f.querySelector('[name=autoGeo]')?.checked,
     carry: (Number.isNaN(carry) ? 0 : round2(Math.abs(carry))) * (g('sign') === 'minus' ? -1 : 1) || 0
   };
   api.saveSettings(S.user.uid, patch).catch(e => toast('تعذر الحفظ: ' + (e.code || e.message)));
@@ -945,7 +1179,7 @@ const ACTIONS = {
   bg: (el, ev) => { if (ev.target === el) requestClose(); },
   closeSheet: () => requestClose(),
   tab: el => {
-    S.tab = el.dataset.tab; S.adminSel = null; render(); window.scrollTo(0, 0);
+    S.tab = el.dataset.tab; S.adminSel = null; S.adminPage = 'home'; render(); window.scrollTo(0, 0);
     if (S.tab === 'admin' && S.admin.state === 'idle') loadAdmin();
   },
   filter: el => { S.filter = el.dataset.f; render(); },
@@ -970,6 +1204,27 @@ const ACTIONS = {
     [a.value, b.value] = [b.value, a.value];
   },
   saveMore: () => saveEntry(true),
+  backTrip: () => {
+    const e = S.entries.find(x => x.id === S.editId); if (!e) return;
+    openEntrySheet({ type: 'trip', from: e.to, to: e.from, amount: e.amount, date: e.date });
+  },
+  geoGet: () => getGeo(false),
+  geoClear: () => { S.vGeo = null; const b = $('#geoBox'); if (b) b.innerHTML = geoBoxHtml(); },
+  repOpen: () => { S.adminPage = 'reports'; render(); window.scrollTo(0, 0); if (S.rep.state === 'idle') loadReports(ymNow()); },
+  repBack: () => { S.adminPage = 'home'; render(); window.scrollTo(0, 0); },
+  repReload: () => { S.rep.state = 'idle'; loadReports(S.rep.ym); },
+  repMonth: el => { const n = ymAdd(S.rep.ym || ymNow(), +el.dataset.d); if (n <= ymNow()) { S.rep.state = 'idle'; loadReports(n); } },
+  repExport: () => repExport(),
+  backupJson: () => backupJson(),
+  backupXlsx: () => backupXlsx(),
+  restorePick: () => $('#restoreFile')?.click(),
+  restoreGo: async () => {
+    const r = S.restore; if (!r) return;
+    if (!S.online) return toast('الاسترجاع محتاج إنترنت');
+    S.restore = null; requestClose(); toast('جارٍ الاسترجاع…');
+    try { await api.restoreDocs(S.user.uid, r.entries, r.visits); toast(`اتسترجع ${r.entries.length + r.visits.length} عنصر ✓`, null, 3200); }
+    catch (e) { toast('تعذر الاسترجاع: ' + (e.code || e.message), null, 3500); }
+  },
   del: el => {
     if (!el.dataset.arm) {
       el.dataset.arm = '1'; el.lastChild.textContent = ' اضغط تاني للتأكيد';
@@ -1138,6 +1393,7 @@ document.addEventListener('submit', ev => {
 document.addEventListener('change', ev => {
   if (ev.target.id === 'endDate') { S.endDate = ev.target.value || ''; render(); }
   else if (ev.target.id === 'vDate') { S.vDate = ev.target.value || ''; render(); }
+  else if (ev.target.id === 'restoreFile') { const f = ev.target.files[0]; ev.target.value = ''; if (f) restoreFile(f); }
   else if (ev.target.name === 'client' && ev.target.closest('#visitForm')) fillFromClient(ev.target.value.trim());
 });
 
@@ -1196,6 +1452,7 @@ function stopWatchers() {
   unsubs = []; S.entries = []; S.settings = {}; S.settlements = [];
   S.sync = { e: false, s: false, c: false, v: false }; S.visits = []; S.isAdmin = false; S.adminSel = null;
   S.admin = { state: 'idle', users: [], at: 0, err: '' }; S.profSynced = false;
+  S.rep = { state: 'idle', ym: '', users: [], at: 0, err: '' }; S.adminPage = 'home';
 }
 
 window.addEventListener('online', () => { S.online = true; renderSoon(); });
