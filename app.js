@@ -1,7 +1,7 @@
 // عهدة كيم تيك — الإصدار 2
 import { configured, api } from './fb.js';
 
-const APP_V = '2.5.0';
+const APP_V = '2.6.0';
 const ADMIN_EMAILS = ['mahmoudabdelaalaboalsaoud@gmail.com']; // للعرض فقط — الحماية الفعلية في firestore.rules
 
 /* ============ أدوات صغيرة ============ */
@@ -380,16 +380,51 @@ function visitsView() {
   <button class="btn block" style="margin-top:12px" data-act="vReport" ${list.length ? '' : 'disabled'}>${ic('receipt', 20)} تقرير ${names[S.vRange]} (صورة / واتساب / Excel)</button>`;
 }
 
+/* --- زيارة متعددة: أماكن مستهدفة + مهمات + أشخاص (بيرجع للحقول النصية القديمة عشان التقارير) --- */
+const TASK_KINDS = ['تقديم أوراق', 'سحب أجهزة', 'متابعة مستحقات', 'صيانة جهاز', ...PURPOSES];
+const ROLES = ['مدير مشتريات', 'عميد الكلية', 'مدير معمل', 'مسؤول معمل', 'محاسب', 'مهندس صيانة'];
+const vPlaces = v => Array.isArray(v.places) ? v.places : (v.place ? [v.place] : []);
+const vTasks = v => Array.isArray(v.tasks) ? v.tasks : (v.purpose ? [{ k: v.purpose, note: '', done: false }] : []);
+const vPeople = v => Array.isArray(v.people) ? v.people : (v.person ? [{ n: v.person, r: '' }] : []);
+const personText = p => p.r ? `${p.n} (${p.r})` : p.n;
+const taskText = t => `${t.done ? '✓ ' : ''}${t.k}${t.note ? ': ' + t.note : ''}`;
+
+function vfRefresh() {
+  const F = S.vf; if (!F) return;
+  const set = (id, h) => { const el = $('#' + id); if (el) el.innerHTML = h; };
+  const chip = (txt, w, i, em) => `<span class="vchip"><bdi>${esc(txt)}</bdi>${em ? `<em>${esc(em)}</em>` : ''}<button type="button" data-act="vfDel" data-w="${w}" data-i="${i}" aria-label="حذف">✕</button></span>`;
+  set('vfPlaces', F.places.map((p, i) => chip(p, 'places', i)).join(''));
+  set('vfPeople', F.people.map((p, i) => chip(p.n, 'people', i, p.r)).join(''));
+  const on = new Set(F.tasks.map(t => t.k));
+  set('vfTasks', `<div class="reschips">${TASK_KINDS.map(k => `<button type="button" class="chip ${on.has(k) ? 'on' : ''}" data-act="vfKind" data-k="${esc(k)}">${esc(k)}</button>`).join('')}</div>` +
+    F.tasks.map((t, i) => `<div class="vtask ${t.done ? 'done' : ''}">
+      <button type="button" class="vck" data-act="vfDone" data-i="${i}" aria-label="تمت">${t.done ? ic('check', 16) : ''}</button>
+      <b>${esc(t.k)}</b>
+      <input class="inp" data-ti="${i}" value="${esc(t.note || '')}" placeholder="تفاصيل (اختياري)">
+      <button type="button" class="x" data-act="vfDel" data-w="tasks" data-i="${i}" aria-label="حذف">✕</button></div>`).join(''));
+  const cnt = { vnP: F.places.length, vnT: F.tasks.length, vnH: F.people.length };
+  for (const k in cnt) { const el = $('#' + k); if (el) el.textContent = cnt[k] || ''; }
+}
+// أي حاجة مكتوبة في خانات الإضافة ولسه ما اتضافتش
+function vfFlush() {
+  const f = $('#visitForm'), F = S.vf; if (!f || !F) return;
+  const val = n => (f.querySelector(`[name=${n}]`)?.value || '').trim();
+  const p = val('place'); if (p && !F.places.includes(p)) F.places.push(p);
+  const t = val('taskIn'); if (t && !F.tasks.some(x => x.k === t)) F.tasks.push({ k: t, note: '', done: false });
+  const n = val('pName'); if (n) F.people.push({ n, r: val('pRole') });
+}
+
 function openVisitSheet(o = {}) {
   const v = o.id ? S.visits.find(x => x.id === o.id) : null;
   if (o.id && !v) return;
   S.editVisit = v ? v.id : null;
   S.vGeo = v?.geo || null;
+  S.vf = { places: [...vPlaces(v || o)], tasks: vTasks(v || {}).map(t => ({ ...t })), people: vPeople(v || o).map(p => ({ ...p })) };
   const d = {
-    client: v?.client ?? o.client ?? '', place: v?.place ?? o.place ?? '', person: v?.person ?? o.person ?? '',
-    purpose: v?.purpose ?? '', result: v?.result ?? '', note: v?.note ?? '', pending: v?.pending ?? '', next: v?.next ?? '', followUp: v?.followUp ?? '',
+    client: v?.client ?? o.client ?? '', result: v?.result ?? '', note: v?.note ?? '', pending: v?.pending ?? '', next: v?.next ?? '', followUp: v?.followUp ?? '',
     date: v?.date || vSel(), time: v?.time || nowHM()
   };
+  const sec = (title, n, body, open) => `<details class="vsec" ${open ? 'open' : ''}><summary><span>${title}</span><em id="${n}"></em></summary><div class="vbody">${body}</div></details>`;
   const uniq = k => [...new Set(S.visits.map(x => x[k]).filter(Boolean))].slice(0, 80);
   showSheet(`
   <div class="sheet-h"><b>${v ? 'تعديل زيارة' : 'زيارة جديدة'}</b><button class="icon-btn" data-act="closeSheet" aria-label="إغلاق">${ic('x')}</button></div>
@@ -399,23 +434,36 @@ function openVisitSheet(o = {}) {
       <label class="fld" style="margin-top:4px"><span>الوقت</span><input class="inp" type="time" name="time" value="${esc(d.time)}"></label>
     </div>
     <label class="fld"><span>العميل / الجهة</span><input class="inp" name="client" list="dl-clients" value="${esc(d.client)}" placeholder="اسم الشركة أو المعمل"></label>
-    <div class="pair">
-      <label class="fld"><span class="lbl">المكان<button type="button" class="gps-pill" data-act="geoGet" aria-label="تحديد المكان بالـ GPS">${ic('pin', 13)} GPS</button></span><input class="inp" name="place" list="dl-vplaces" value="${esc(d.place)}" placeholder="العنوان / المنطقة"></label>
-      <label class="fld"><span>قابلت مين</span><input class="inp" name="person" value="${esc(d.person)}" placeholder="الاسم / الوظيفة"></label>
+    <div class="vsecs">
+    ${sec('الأماكن المستهدفة', 'vnP', `
+      <div class="vadd"><input class="inp" name="place" list="dl-vplaces" placeholder="مثلاً: معمل النانو تكنولوجي" data-add="vfAddPlace">
+        <button type="button" class="btn sm" data-act="vfAddPlace" aria-label="إضافة مكان">+</button>
+        <button type="button" class="gps-pill" data-act="geoGet" aria-label="تحديد المكان بالـ GPS">${ic('pin', 13)} GPS</button></div>
+      <div class="gchips" id="geoBox">${geoBoxHtml()}</div>
+      <div class="vchips" id="vfPlaces"></div>`, true)}
+    ${sec('المهمات', 'vnT', `
+      <div id="vfTasks"></div>
+      <div class="vadd"><input class="inp" name="taskIn" placeholder="مهمة تانية…" data-add="vfAddTask">
+        <button type="button" class="btn sm" data-act="vfAddTask" aria-label="إضافة مهمة">+</button></div>`, true)}
+    ${sec('الأشخاص اللي قابلتهم', 'vnH', `
+      <div class="vadd"><input class="inp" name="pName" placeholder="الاسم" data-add="vfAddPerson">
+        <input class="inp" name="pRole" list="dl-roles" placeholder="الوظيفة" data-add="vfAddPerson">
+        <button type="button" class="btn sm" data-act="vfAddPerson" aria-label="إضافة شخص">+</button></div>
+      <div class="reschips" style="margin-top:8px">${ROLES.map(r => `<button type="button" class="chip" data-act="vfRole" data-r="${esc(r)}">${esc(r)}</button>`).join('')}</div>
+      <div class="vchips" id="vfPeople"></div>`, true)}
+    ${sec('النتيجة والملاحظات', 'vnR', `
+      <div class="fld" style="margin-top:0"><span>النتيجة</span><div class="reschips">${Object.entries(RESULTS).map(([k, l]) =>
+        `<button type="button" class="chip ${d.result === k ? 'on' : ''}" data-act="vRes" data-r="${k}">${l}</button>`).join('')}</div>
+        <input type="hidden" name="result" value="${esc(d.result)}"></div>
+      <label class="fld"><span>ملاحظات</span><textarea class="inp" name="note" rows="2" placeholder="اللي اتقال / اتفقتوا عليه">${esc(d.note)}</textarea></label>
+      <label class="fld"><span>حاجات اتعلمتها</span><textarea class="inp" name="pending" rows="2" placeholder="معلومات جديدة عرفتها من الزيارة دي (منافسين، ميزانية، قرارات…)">${esc(d.pending)}</textarea></label>`, true)}
+    ${sec('المتابعة', 'vnF', `
+      <label class="fld" style="margin-top:0"><span>الخطوة الجاية</span><input class="inp" name="next" value="${esc(d.next)}" placeholder="مثلاً: أبعت عرض سعر"></label>
+      <label class="fld"><span>موعد المتابعة</span><input class="inp" type="date" name="followUp" value="${esc(d.followUp)}"></label>`, !!(d.next || d.followUp))}
     </div>
-    <div class="gchips" id="geoBox">${geoBoxHtml()}</div>
-    <label class="fld"><span>الغرض</span><input class="inp" name="purpose" list="dl-purposes" value="${esc(d.purpose)}" placeholder="زيارة تعريفية، عرض سعر…"></label>
-    <div class="fld"><span>النتيجة</span><div class="reschips">${Object.entries(RESULTS).map(([k, l]) =>
-      `<button type="button" class="chip ${d.result === k ? 'on' : ''}" data-act="vRes" data-r="${k}">${l}</button>`).join('')}</div>
-      <input type="hidden" name="result" value="${esc(d.result)}"></div>
-    <label class="fld"><span>ملاحظات</span><textarea class="inp" name="note" rows="2" placeholder="اللي اتقال / اتفقتوا عليه">${esc(d.note)}</textarea></label>
-    <label class="fld"><span>أمور معلّقة</span><textarea class="inp" name="pending" rows="2" placeholder="اللي لسه ماخلصش / مطلوب من العميل">${esc(d.pending)}</textarea></label>
-    <div class="vsep"><span>المتابعة</span></div>
-    <label class="fld" style="margin-top:0"><span>الخطوة الجاية</span><input class="inp" name="next" value="${esc(d.next)}" placeholder="مثلاً: أبعت عرض سعر"></label>
-    <label class="fld"><span>موعد المتابعة</span><input class="inp" type="date" name="followUp" value="${esc(d.followUp)}"></label>
     <datalist id="dl-clients">${uniq('client').map(p => `<option value="${esc(p)}">`).join('')}</datalist>
-    <datalist id="dl-vplaces">${uniq('place').map(p => `<option value="${esc(p)}">`).join('')}</datalist>
-    <datalist id="dl-purposes">${[...new Set([...PURPOSES, ...uniq('purpose')])].map(p => `<option value="${esc(p)}">`).join('')}</datalist>
+    <datalist id="dl-vplaces">${[...new Set(S.visits.flatMap(vPlaces))].slice(0, 80).map(p => `<option value="${esc(p)}">`).join('')}</datalist>
+    <datalist id="dl-roles">${[...new Set([...ROLES, ...S.visits.flatMap(x => vPeople(x).map(p => p.r))].filter(Boolean))].map(p => `<option value="${esc(p)}">`).join('')}</datalist>
     <div class="sheet-actions">
       <button class="btn pri block" type="submit">حفظ</button>
       ${v && v.followUp && !v.done ? `<button class="btn block" type="button" data-act="vDone">${ic('check', 18)} تمت المتابعة</button>` : ''}
@@ -423,15 +471,18 @@ function openVisitSheet(o = {}) {
       <button class="btn danger block" type="button" data-act="vDel">${ic('trash', 18)} حذف</button>` : ''}
     </div>
   </form>`);
+  vfRefresh();
   if (!v) setTimeout(() => $('#visitForm [name=client]')?.focus(), 80);
   if (!v && cfg().autoGeo) getGeo(true);
 }
 
-// لما تختار عميل متسجل قبل كده يملّى المكان والشخص لوحده
+// لما تختار عميل متسجل قبل كده يملّى الأماكن والأشخاص لوحده
 function fillFromClient(name) {
-  const f = $('#visitForm'); if (!f || !name) return;
+  const f = $('#visitForm'); if (!f || !name || !S.vf) return;
   const last = S.visits.find(v => v.client === name); if (!last) return;
-  ['place', 'person'].forEach(k => { const el = f.querySelector(`[name=${k}]`); if (el && !el.value) el.value = last[k] || ''; });
+  if (!S.vf.places.length && !S.vf.people.length) {
+    S.vf.places = [...vPlaces(last)]; S.vf.people = vPeople(last).map(p => ({ ...p })); vfRefresh();
+  }
 }
 
 /* --- موقع الزيارة (GPS) --- */
@@ -463,7 +514,10 @@ function getGeo(silent) {
 
 function saveVisit() {
   const f = $('#visitForm'), g = n => (f.querySelector(`[name=${n}]`)?.value || '').trim();
-  const d = { client: g('client'), place: g('place'), person: g('person'), purpose: g('purpose'), result: g('result'),
+  vfFlush();
+  const F = S.vf;
+  const d = { client: g('client'), place: F.places.join('، '), person: F.people.map(personText).join('، '), purpose: F.tasks.map(t => t.k).join('، '),
+    places: F.places, tasks: F.tasks.map(t => ({ k: t.k, note: (t.note || '').trim(), done: !!t.done })), people: F.people, result: g('result'),
     note: g('note'), pending: g('pending'), next: g('next'), followUp: g('followUp'), date: g('date') || today(), time: g('time') || nowHM(), geo: S.vGeo || null };
   if (!d.client) return toast('اكتب اسم العميل أو الجهة');
   const uid = S.user.uid, editing = S.editVisit, old = editing ? S.visits.find(x => x.id === editing) : null;
@@ -471,7 +525,7 @@ function saveVisit() {
   api.saveVisit(uid, id, { ...d, done: old?.done || false, ts: old?.ts || Date.now() })
     .catch(e => toast('تعذر الحفظ: ' + (e.code || e.message)));
   requestClose();
-  if (!editing) toast('اتسجلت الزيارة ✓', { label: 'سجّل مشوارها', fn: () => openEntrySheet({ type: 'trip', to: d.place || d.client, date: d.date }) }, 6500);
+  if (!editing) toast('اتسجلت الزيارة ✓', { label: 'سجّل مشوارها', fn: () => openEntrySheet({ type: 'trip', to: d.places[0] || d.client, date: d.date }) }, 6500);
   else toast('اتحفظت ✓');
 }
 
@@ -485,8 +539,8 @@ function visitsReport(list, meta) {
 function visitsHtml(d) {
   const multi = d.start !== d.end;
   const rows = d.items.map((v, k) => `<tr><td>${k + 1}</td><td>${multi ? dm(v.date) + ' ' : ''}${esc(v.time || '')}</td>
-    <td><b>${esc(v.client)}</b>${v.place ? '<br>' + esc(v.place) : ''}${v.geo ? `<br><a href="${mapUrl(v.geo)}" style="color:#0f766e">موقع مسجّل</a>` : ''}</td><td>${esc(v.person)}</td><td>${esc(v.purpose)}</td>
-    <td>${esc(RESULTS[v.result] || '—')}</td><td>${esc(v.note)}${v.pending ? '<br><b>معلّق:</b> ' + esc(v.pending) : ''}</td></tr>`).join('');
+    <td><b>${esc(v.client)}</b>${v.place ? '<br>' + esc(v.place) : ''}${v.geo ? `<br><a href="${mapUrl(v.geo)}" style="color:#0f766e">موقع مسجّل</a>` : ''}</td><td>${esc(v.person)}</td><td>${vTasks(v).map(t => esc(taskText(t))).join('<br>') || esc(v.purpose || '')}</td>
+    <td>${esc(RESULTS[v.result] || '—')}</td><td>${esc(v.note)}${v.pending ? '<br><b>اتعلمت:</b> ' + esc(v.pending) : ''}</td></tr>`).join('');
   const chips = Object.keys(RESULTS).filter(k => d.byRes[k]).map(k => `<span class="p-chip">${RESULTS[k]}: ${d.byRes[k]}</span>`).join('');
   const follow = d.follow.filter(v => v.next || v.followUp);
   return `<div class="paper">
@@ -515,10 +569,12 @@ function visitsWa(d) {
   d.items.forEach((v, k) => {
     L.push(`${k + 1}) ${multi ? dm(v.date) + ' ' : ''}${v.time || ''} — *${v.client}*${v.place ? ` (${v.place})` : ''}`);
     if (v.person) L.push(`   قابلت: ${v.person}`);
-    if (v.purpose) L.push(`   الغرض: ${v.purpose}`);
+    const tk = vTasks(v);
+    if (tk.length > 1 || tk[0]?.note || tk[0]?.done) { L.push('   المهمات:'); tk.forEach(t => L.push(`    - ${taskText(t)}`)); }
+    else if (v.purpose) L.push(`   الغرض: ${v.purpose}`);
     if (v.result) L.push(`   النتيجة: ${RESULTS[v.result]}`);
     if (v.note) L.push(`   ملاحظات: ${v.note}`);
-    if (v.pending) L.push(`   أمور معلّقة: ${v.pending}`);
+    if (v.pending) L.push(`   اتعلمت: ${v.pending}`);
     if (v.geo) L.push(`   الموقع: ${mapUrl(v.geo)}`);
     L.push('');
   });
@@ -531,8 +587,8 @@ function visitsWa(d) {
 
 function visitsCsv(d) {
   const q = v => '"' + String(v ?? '').replace(/"/g, '""') + '"';
-  const rows = [['التاريخ', 'الوقت', 'العميل', 'المكان', 'الشخص', 'الغرض', 'النتيجة', 'ملاحظات', 'أمور معلّقة', 'الخطوة الجاية', 'موعد المتابعة', 'الموقع']];
-  d.items.forEach(v => rows.push([dmy(v.date), v.time, v.client, v.place, v.person, v.purpose, RESULTS[v.result] || '', v.note, v.pending || '', v.next, v.followUp ? dmy(v.followUp) : '', v.geo ? mapUrl(v.geo) : '']));
+  const rows = [['التاريخ', 'الوقت', 'العميل', 'المكان', 'الشخص', 'المهمات', 'النتيجة', 'ملاحظات', 'اتعلمت', 'الخطوة الجاية', 'موعد المتابعة', 'الموقع']];
+  d.items.forEach(v => rows.push([dmy(v.date), v.time, v.client, v.place, v.person, vTasks(v).map(taskText).join('؛ '), RESULTS[v.result] || '', v.note, v.pending || '', v.next, v.followUp ? dmy(v.followUp) : '', v.geo ? mapUrl(v.geo) : '']));
   return '﻿' + rows.map(r => r.map(q).join(',')).join('\r\n');
 }
 
@@ -756,7 +812,7 @@ async function repExport() {
     const sum = [['الموظف', 'مشاوير', 'مواصلات', 'إفطار', 'مصروفات أخرى', 'إجمالي المصروفات', 'زيارات', 'صفقات تمت']];
     const six = [['الموظف', ...months.map(ymLabel)]];
     const mov = [['الموظف', 'التاريخ', 'النوع', 'من', 'إلى', 'البند', 'المبلغ', 'ملاحظات']];
-    const vis = [['الموظف', 'التاريخ', 'الوقت', 'العميل', 'المكان', 'الشخص', 'الغرض', 'النتيجة', 'ملاحظات', 'أمور معلّقة', 'الخطوة الجاية', 'الموقع']];
+    const vis = [['الموظف', 'التاريخ', 'الوقت', 'العميل', 'المكان', 'الشخص', 'المهمات', 'النتيجة', 'ملاحظات', 'اتعلمت', 'الخطوة الجاية', 'الموقع']];
     const T = [0, 0, 0, 0, 0, 0, 0, 0];
     for (const r of rows) {
       const c = r.cur.st;
@@ -801,7 +857,7 @@ async function backupXlsx() {
     const st = [['رقم الكشف', 'من', 'إلى', 'المصروفات', 'الرصيد النهائي', 'الحالة']];
     [...b.settlements].sort((a, c) => (a.number || 0) - (c.number || 0)).forEach(s =>
       st.push([s.number, dmy(s.start), dmy(s.end), s.spent, s.closing, s.status === 'approved' ? 'معتمد' : 'منتظر']));
-    const vi = [['التاريخ', 'الوقت', 'العميل', 'المكان', 'الشخص', 'الغرض', 'النتيجة', 'ملاحظات', 'أمور معلّقة', 'الخطوة الجاية', 'موعد المتابعة', 'الموقع']];
+    const vi = [['التاريخ', 'الوقت', 'العميل', 'المكان', 'الشخص', 'المهمات', 'النتيجة', 'ملاحظات', 'اتعلمت', 'الخطوة الجاية', 'موعد المتابعة', 'الموقع']];
     [...b.visits].sort((a, c) => (a.date || '').localeCompare(c.date || '')).forEach(v =>
       vi.push([dmy(v.date), v.time || '', v.client || '', v.place || '', v.person || '', v.purpose || '', RESULTS[v.result] || '',
         v.note || '', v.pending || '', v.next || '', v.followUp ? dmy(v.followUp) : '', v.geo ? mapUrl(v.geo) : '']));
@@ -1337,6 +1393,29 @@ const ACTIONS = {
   /* --- الزيارات --- */
   vAdd: () => openVisitSheet(),
   vEdit: el => openVisitSheet({ id: el.dataset.id }),
+  vfAddPlace: () => {
+    const i = $('#visitForm [name=place]'), v = i.value.trim();
+    if (v && !S.vf.places.includes(v)) S.vf.places.push(v);
+    i.value = ''; vfRefresh(); i.focus();
+  },
+  vfAddTask: () => {
+    const i = $('#visitForm [name=taskIn]'), v = i.value.trim();
+    if (v && !S.vf.tasks.some(t => t.k === v)) S.vf.tasks.push({ k: v, note: '', done: false });
+    i.value = ''; vfRefresh(); i.focus();
+  },
+  vfAddPerson: () => {
+    const n = $('#visitForm [name=pName]'), r = $('#visitForm [name=pRole]');
+    if (n.value.trim()) S.vf.people.push({ n: n.value.trim(), r: r.value.trim() });
+    n.value = ''; r.value = ''; vfRefresh(); n.focus();
+  },
+  vfRole: el => { const r = $('#visitForm [name=pRole]'); if (r) r.value = el.dataset.r; },
+  vfKind: el => {
+    const k = el.dataset.k, i = S.vf.tasks.findIndex(t => t.k === k);
+    if (i >= 0) S.vf.tasks.splice(i, 1); else S.vf.tasks.push({ k, note: '', done: false });
+    vfRefresh();
+  },
+  vfDone: el => { const t = S.vf.tasks[+el.dataset.i]; if (t) t.done = !t.done; vfRefresh(); },
+  vfDel: el => { S.vf[el.dataset.w]?.splice(+el.dataset.i, 1); vfRefresh(); },
   vRes: el => {
     const f = $('#visitForm'), inp = f.querySelector('[name=result]'), k = el.dataset.r;
     inp.value = inp.value === k ? '' : k;
@@ -1455,6 +1534,15 @@ document.addEventListener('submit', ev => {
   else if (id === 'settingsForm') saveSettings();
   else if (id === 'visitForm') saveVisit();
   else if (id === 'loginForm') doAuth('login');
+});
+// ملاحظات المهام بتتحفظ في الحالة أول بأول، وEnter في خانات الإضافة بيضيف بدل ما يحفظ الزيارة
+document.addEventListener('input', ev => {
+  const t = ev.target;
+  if (t.dataset && t.dataset.ti !== undefined && S.vf?.tasks[+t.dataset.ti]) S.vf.tasks[+t.dataset.ti].note = t.value;
+});
+document.addEventListener('keydown', ev => {
+  const a = ev.key === 'Enter' && ev.target.dataset?.add;
+  if (a && ACTIONS[a]) { ev.preventDefault(); ACTIONS[a](ev.target, ev); }
 });
 document.addEventListener('change', ev => {
   if (ev.target.id === 'endDate') { S.endDate = ev.target.value || ''; render(); }
