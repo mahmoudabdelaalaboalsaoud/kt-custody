@@ -1,7 +1,7 @@
 // عهدة كيم تيك — الإصدار 2
 import { configured, api } from './fb.js';
 
-const APP_V = '2.4.0';
+const APP_V = '2.5.0';
 const ADMIN_EMAILS = ['mahmoudabdelaalaboalsaoud@gmail.com']; // للعرض فقط — الحماية الفعلية في firestore.rules
 
 /* ============ أدوات صغيرة ============ */
@@ -387,30 +387,32 @@ function openVisitSheet(o = {}) {
   S.vGeo = v?.geo || null;
   const d = {
     client: v?.client ?? o.client ?? '', place: v?.place ?? o.place ?? '', person: v?.person ?? o.person ?? '',
-    purpose: v?.purpose ?? '', result: v?.result ?? '', note: v?.note ?? '', next: v?.next ?? '', followUp: v?.followUp ?? '',
+    purpose: v?.purpose ?? '', result: v?.result ?? '', note: v?.note ?? '', pending: v?.pending ?? '', next: v?.next ?? '', followUp: v?.followUp ?? '',
     date: v?.date || vSel(), time: v?.time || nowHM()
   };
   const uniq = k => [...new Set(S.visits.map(x => x[k]).filter(Boolean))].slice(0, 80);
   showSheet(`
   <div class="sheet-h"><b>${v ? 'تعديل زيارة' : 'زيارة جديدة'}</b><button class="icon-btn" data-act="closeSheet" aria-label="إغلاق">${ic('x')}</button></div>
   <form id="visitForm" autocomplete="off" novalidate>
-    <label class="fld" style="margin-top:4px"><span>العميل / الجهة</span><input class="inp" name="client" list="dl-clients" value="${esc(d.client)}" placeholder="اسم الشركة أو المعمل"></label>
     <div class="pair">
-      <label class="fld"><span>المكان</span><input class="inp" name="place" list="dl-vplaces" value="${esc(d.place)}" placeholder="العنوان / المنطقة"></label>
+      <label class="fld" style="margin-top:4px"><span>تاريخ الزيارة</span><input class="inp" type="date" name="date" value="${esc(d.date)}"></label>
+      <label class="fld" style="margin-top:4px"><span>الوقت</span><input class="inp" type="time" name="time" value="${esc(d.time)}"></label>
+    </div>
+    <label class="fld"><span>العميل / الجهة</span><input class="inp" name="client" list="dl-clients" value="${esc(d.client)}" placeholder="اسم الشركة أو المعمل"></label>
+    <div class="pair">
+      <label class="fld"><span class="lbl">المكان<button type="button" class="gps-pill" data-act="geoGet" aria-label="تحديد المكان بالـ GPS">${ic('pin', 13)} GPS</button></span><input class="inp" name="place" list="dl-vplaces" value="${esc(d.place)}" placeholder="العنوان / المنطقة"></label>
       <label class="fld"><span>قابلت مين</span><input class="inp" name="person" value="${esc(d.person)}" placeholder="الاسم / الوظيفة"></label>
     </div>
+    <div class="gchips" id="geoBox">${geoBoxHtml()}</div>
     <label class="fld"><span>الغرض</span><input class="inp" name="purpose" list="dl-purposes" value="${esc(d.purpose)}" placeholder="زيارة تعريفية، عرض سعر…"></label>
     <div class="fld"><span>النتيجة</span><div class="reschips">${Object.entries(RESULTS).map(([k, l]) =>
       `<button type="button" class="chip ${d.result === k ? 'on' : ''}" data-act="vRes" data-r="${k}">${l}</button>`).join('')}</div>
       <input type="hidden" name="result" value="${esc(d.result)}"></div>
     <label class="fld"><span>ملاحظات</span><textarea class="inp" name="note" rows="2" placeholder="اللي اتقال / اتفقتوا عليه">${esc(d.note)}</textarea></label>
-    <label class="fld"><span>الخطوة الجاية</span><input class="inp" name="next" value="${esc(d.next)}" placeholder="مثلاً: أبعت عرض سعر"></label>
-    <div class="pair">
-      <label class="fld"><span>موعد المتابعة</span><input class="inp" type="date" name="followUp" value="${esc(d.followUp)}"></label>
-      <label class="fld"><span>الوقت</span><input class="inp" type="time" name="time" value="${esc(d.time)}"></label>
-    </div>
-    <label class="fld"><span>تاريخ الزيارة</span><input class="inp" type="date" name="date" value="${esc(d.date)}"></label>
-    <div class="fld"><span>موقع الزيارة</span><div id="geoBox">${geoBoxHtml()}</div></div>
+    <label class="fld"><span>أمور معلّقة</span><textarea class="inp" name="pending" rows="2" placeholder="اللي لسه ماخلصش / مطلوب من العميل">${esc(d.pending)}</textarea></label>
+    <div class="vsep"><span>المتابعة</span></div>
+    <label class="fld" style="margin-top:0"><span>الخطوة الجاية</span><input class="inp" name="next" value="${esc(d.next)}" placeholder="مثلاً: أبعت عرض سعر"></label>
+    <label class="fld"><span>موعد المتابعة</span><input class="inp" type="date" name="followUp" value="${esc(d.followUp)}"></label>
     <datalist id="dl-clients">${uniq('client').map(p => `<option value="${esc(p)}">`).join('')}</datalist>
     <datalist id="dl-vplaces">${uniq('place').map(p => `<option value="${esc(p)}">`).join('')}</datalist>
     <datalist id="dl-purposes">${[...new Set([...PURPOSES, ...uniq('purpose')])].map(p => `<option value="${esc(p)}">`).join('')}</datalist>
@@ -436,19 +438,23 @@ function fillFromClient(name) {
 const mapUrl = g => `https://www.google.com/maps?q=${g.lat},${g.lng}`;
 function geoBoxHtml(busy) {
   const g = S.vGeo;
-  if (busy) return '<div class="geo">جارٍ تحديد الموقع…</div>';
-  if (g) return `<div class="geo ok">${ic('pin', 18)}<span>تم تسجيل الموقع${g.acc ? ` (±${g.acc} م)` : ''}</span>
-    <a href="${mapUrl(g)}" target="_blank" rel="noopener">فتح الخريطة</a>
-    <button type="button" class="link" data-act="geoClear">مسح</button></div>`;
-  return `<button type="button" class="btn block" data-act="geoGet">${ic('pin', 18)} سجّل موقعي الحالي</button>`;
+  if (busy) return '<span class="gchip busy">جارٍ تحديد الموقع…</span>';
+  if (g) return `<span class="gchip"><a href="${mapUrl(g)}" target="_blank" rel="noopener">${ic('pin', 14)}<bdi>${esc(g.name || 'موقع الزيارة')}</bdi></a><button type="button" data-act="geoClear" aria-label="مسح">✕</button></span>`;
+  return '';
 }
 function getGeo(silent) {
   const box = () => $('#geoBox');
   if (!navigator.geolocation) { if (!silent) toast('الجهاز مش بيدعم تحديد الموقع'); return; }
   if (box()) box().innerHTML = geoBoxHtml(true);
-  navigator.geolocation.getCurrentPosition(p => {
-    S.vGeo = { lat: +p.coords.latitude.toFixed(6), lng: +p.coords.longitude.toFixed(6), acc: Math.round(p.coords.accuracy || 0) };
+  navigator.geolocation.getCurrentPosition(async p => {
+    const g = { lat: +p.coords.latitude.toFixed(6), lng: +p.coords.longitude.toFixed(6), acc: Math.round(p.coords.accuracy || 0) };
+    const name = await placeName(g.lat, g.lng);
+    if (name) g.name = name;
+    S.vGeo = g;
     if (box()) box().innerHTML = geoBoxHtml();
+    const inp = $('#visitForm [name=place]');
+    if (inp && name && (!silent || !inp.value)) inp.value = name;
+    else if (inp && !name && !silent) toast('اتسجل الموقع — اكتب العنوان بإيدك (مفيش نت للاسم)', null, 3500);
   }, err => {
     if (box()) box().innerHTML = geoBoxHtml();
     if (!silent) toast(err && err.code === 1 ? 'اسمح للموقع من إعدادات المتصفح وجرّب تاني' : 'تعذر تحديد الموقع — جرّب في مكان مفتوح', null, 3500);
@@ -458,7 +464,7 @@ function getGeo(silent) {
 function saveVisit() {
   const f = $('#visitForm'), g = n => (f.querySelector(`[name=${n}]`)?.value || '').trim();
   const d = { client: g('client'), place: g('place'), person: g('person'), purpose: g('purpose'), result: g('result'),
-    note: g('note'), next: g('next'), followUp: g('followUp'), date: g('date') || today(), time: g('time') || nowHM(), geo: S.vGeo || null };
+    note: g('note'), pending: g('pending'), next: g('next'), followUp: g('followUp'), date: g('date') || today(), time: g('time') || nowHM(), geo: S.vGeo || null };
   if (!d.client) return toast('اكتب اسم العميل أو الجهة');
   const uid = S.user.uid, editing = S.editVisit, old = editing ? S.visits.find(x => x.id === editing) : null;
   const id = editing || api.newVisitId(uid);
@@ -480,7 +486,7 @@ function visitsHtml(d) {
   const multi = d.start !== d.end;
   const rows = d.items.map((v, k) => `<tr><td>${k + 1}</td><td>${multi ? dm(v.date) + ' ' : ''}${esc(v.time || '')}</td>
     <td><b>${esc(v.client)}</b>${v.place ? '<br>' + esc(v.place) : ''}${v.geo ? `<br><a href="${mapUrl(v.geo)}" style="color:#0f766e">موقع مسجّل</a>` : ''}</td><td>${esc(v.person)}</td><td>${esc(v.purpose)}</td>
-    <td>${esc(RESULTS[v.result] || '—')}</td><td>${esc(v.note)}</td></tr>`).join('');
+    <td>${esc(RESULTS[v.result] || '—')}</td><td>${esc(v.note)}${v.pending ? '<br><b>معلّق:</b> ' + esc(v.pending) : ''}</td></tr>`).join('');
   const chips = Object.keys(RESULTS).filter(k => d.byRes[k]).map(k => `<span class="p-chip">${RESULTS[k]}: ${d.byRes[k]}</span>`).join('');
   const follow = d.follow.filter(v => v.next || v.followUp);
   return `<div class="paper">
@@ -512,6 +518,7 @@ function visitsWa(d) {
     if (v.purpose) L.push(`   الغرض: ${v.purpose}`);
     if (v.result) L.push(`   النتيجة: ${RESULTS[v.result]}`);
     if (v.note) L.push(`   ملاحظات: ${v.note}`);
+    if (v.pending) L.push(`   أمور معلّقة: ${v.pending}`);
     if (v.geo) L.push(`   الموقع: ${mapUrl(v.geo)}`);
     L.push('');
   });
@@ -524,8 +531,8 @@ function visitsWa(d) {
 
 function visitsCsv(d) {
   const q = v => '"' + String(v ?? '').replace(/"/g, '""') + '"';
-  const rows = [['التاريخ', 'الوقت', 'العميل', 'المكان', 'الشخص', 'الغرض', 'النتيجة', 'ملاحظات', 'الخطوة الجاية', 'موعد المتابعة', 'الموقع']];
-  d.items.forEach(v => rows.push([dmy(v.date), v.time, v.client, v.place, v.person, v.purpose, RESULTS[v.result] || '', v.note, v.next, v.followUp ? dmy(v.followUp) : '', v.geo ? mapUrl(v.geo) : '']));
+  const rows = [['التاريخ', 'الوقت', 'العميل', 'المكان', 'الشخص', 'الغرض', 'النتيجة', 'ملاحظات', 'أمور معلّقة', 'الخطوة الجاية', 'موعد المتابعة', 'الموقع']];
+  d.items.forEach(v => rows.push([dmy(v.date), v.time, v.client, v.place, v.person, v.purpose, RESULTS[v.result] || '', v.note, v.pending || '', v.next, v.followUp ? dmy(v.followUp) : '', v.geo ? mapUrl(v.geo) : '']));
   return '﻿' + rows.map(r => r.map(q).join(',')).join('\r\n');
 }
 
@@ -749,7 +756,7 @@ async function repExport() {
     const sum = [['الموظف', 'مشاوير', 'مواصلات', 'إفطار', 'مصروفات أخرى', 'إجمالي المصروفات', 'زيارات', 'صفقات تمت']];
     const six = [['الموظف', ...months.map(ymLabel)]];
     const mov = [['الموظف', 'التاريخ', 'النوع', 'من', 'إلى', 'البند', 'المبلغ', 'ملاحظات']];
-    const vis = [['الموظف', 'التاريخ', 'الوقت', 'العميل', 'المكان', 'الشخص', 'الغرض', 'النتيجة', 'ملاحظات', 'الخطوة الجاية', 'الموقع']];
+    const vis = [['الموظف', 'التاريخ', 'الوقت', 'العميل', 'المكان', 'الشخص', 'الغرض', 'النتيجة', 'ملاحظات', 'أمور معلّقة', 'الخطوة الجاية', 'الموقع']];
     const T = [0, 0, 0, 0, 0, 0, 0, 0];
     for (const r of rows) {
       const c = r.cur.st;
@@ -759,7 +766,7 @@ async function repExport() {
       six.push([r.name, ...r.per.map(p => p.st.spent)]);
       [...r.cur.es].sort(byAsc).forEach(e => { if (e.type !== 'custody') mov.push([r.name, dmy(e.date), TYPES[e.type]?.label || e.type, e.from || '', e.to || '', e.title || '', Number(e.amount) || 0, e.note || '']); });
       [...r.cur.vs].sort((a, b) => (a.date + (a.time || '')).localeCompare(b.date + (b.time || '')))
-        .forEach(v => vis.push([r.name, dmy(v.date), v.time || '', v.client || '', v.place || '', v.person || '', v.purpose || '', RESULTS[v.result] || '', v.note || '', v.next || '', v.geo ? mapUrl(v.geo) : '']));
+        .forEach(v => vis.push([r.name, dmy(v.date), v.time || '', v.client || '', v.place || '', v.person || '', v.purpose || '', RESULTS[v.result] || '', v.note || '', v.pending || '', v.next || '', v.geo ? mapUrl(v.geo) : '']));
     }
     sum.push(['الإجمالي', ...T.slice(1).map(round2)]);
     six.push(['الإجمالي', ...months.map((_, i) => round2(rows.reduce((s, r) => s + r.per[i].st.spent, 0)))]);
@@ -794,10 +801,10 @@ async function backupXlsx() {
     const st = [['رقم الكشف', 'من', 'إلى', 'المصروفات', 'الرصيد النهائي', 'الحالة']];
     [...b.settlements].sort((a, c) => (a.number || 0) - (c.number || 0)).forEach(s =>
       st.push([s.number, dmy(s.start), dmy(s.end), s.spent, s.closing, s.status === 'approved' ? 'معتمد' : 'منتظر']));
-    const vi = [['التاريخ', 'الوقت', 'العميل', 'المكان', 'الشخص', 'الغرض', 'النتيجة', 'ملاحظات', 'الخطوة الجاية', 'موعد المتابعة', 'الموقع']];
+    const vi = [['التاريخ', 'الوقت', 'العميل', 'المكان', 'الشخص', 'الغرض', 'النتيجة', 'ملاحظات', 'أمور معلّقة', 'الخطوة الجاية', 'موعد المتابعة', 'الموقع']];
     [...b.visits].sort((a, c) => (a.date || '').localeCompare(c.date || '')).forEach(v =>
       vi.push([dmy(v.date), v.time || '', v.client || '', v.place || '', v.person || '', v.purpose || '', RESULTS[v.result] || '',
-        v.note || '', v.next || '', v.followUp ? dmy(v.followUp) : '', v.geo ? mapUrl(v.geo) : '']));
+        v.note || '', v.pending || '', v.next || '', v.followUp ? dmy(v.followUp) : '', v.geo ? mapUrl(v.geo) : '']));
     await xlsxDownload(bkName('xlsx'), [['الحركات', ent, [12, 12, 16, 16, 16, 10, 30, 10, 10]], ['الكشوف', st, [10, 12, 12, 12, 14, 10]], ['الزيارات', vi, [12, 8, 20, 20, 18, 16, 14, 30, 24, 12, 40]]]);
     toast('اتحفظت نسخة Excel ✓');
   } catch (e) { toast('تعذر عمل النسخة: ' + (e.message || e.code || e)); }
@@ -1036,7 +1043,7 @@ function openEntrySheet(o = {}) {
       <button type="button" class="swap" data-act="swap" aria-label="عكس الاتجاه">${ic('swap', 20)}</button>
       <label class="fld"><span class="lbl">إلى<button type="button" class="gps-pill" data-act="ptGet" data-w="to" aria-label="تحديد النهاية بالـ GPS">${ic('pin', 13)} GPS</button></span><input class="inp" name="to" list="dl-places" value="${esc(d.to)}" placeholder="نقطة النهاية" enterkeyhint="next"></label>
     </div>
-    <div class="chips" id="geoPts" data-only="trip">${ptsHtml()}</div>
+    <div class="gchips" id="geoPts" data-only="trip">${ptsHtml()}</div>
     <p class="hint" data-only="trip" style="margin:6px 2px 0">دوس <b>GPS</b> جنب أي نقطة يكتب اسم مكانك ويحفظ موقعه — والاسم يفتح الخريطة.</p>
     <label class="fld" data-only="other"><span>المصروف</span><input class="inp" name="title" list="dl-titles" value="${esc(d.title)}" placeholder="مثلاً: بنزين، شحن، ضيافة"></label>
     <label class="fld"><span>المبلغ</span><div class="amount-w"><input class="inp amount" name="amount" inputmode="decimal" value="${esc(d.amount)}" placeholder="0"><b>ج.م</b></div></label>
@@ -1067,7 +1074,7 @@ function ptsHtml() {
   return ['from', 'to'].map(w => {
     if (S.eBusy === w) return '<div class="geo">جارٍ التحديد…</div>';
     const g = G[w];
-    return g ? `<span class="chip"><a href="${mapUrl(g)}" target="_blank" rel="noopener">${ic('pin', 14)}<bdi>${esc(g.name || 'موقع ' + W[w])}</bdi></a><button type="button" data-act="ptClear" data-w="${w}" aria-label="مسح">✕</button></span>` : '';
+    return g ? `<span class="gchip"><a href="${mapUrl(g)}" target="_blank" rel="noopener">${ic('pin', 14)}<bdi>${esc(g.name || 'موقع ' + W[w])}</bdi></a><button type="button" data-act="ptClear" data-w="${w}" aria-label="مسح">✕</button></span>` : '';
   }).join('');
 }
 async function placeName(lat, lng) {

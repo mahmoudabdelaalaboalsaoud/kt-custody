@@ -231,13 +231,13 @@ textarea.inp{min-height:66px;resize:none}
 .fld>span.lbl{display:flex;align-items:center;justify-content:space-between;gap:6px}
 .gps-pill{display:inline-flex;align-items:center;gap:4px;padding:2px 10px;border-radius:999px;background:var(--pri-soft);color:var(--pri);border:1px solid color-mix(in srgb,var(--pri) 35%,transparent);font-size:12px;font-weight:800;line-height:1.5}
 .gps-pill:active{transform:scale(.95)}
-.chips{display:flex;flex-wrap:wrap;gap:6px}
-.chips:not(:empty){margin-top:8px}
-.chip{display:inline-flex;align-items:center;gap:2px;max-width:100%;padding:3px 10px 3px 4px;border-radius:999px;background:var(--pri-soft);color:var(--pri);font-size:13px;font-weight:700}
-.chip a{display:inline-flex;align-items:center;gap:5px;color:var(--pri);text-decoration:underline dotted;min-width:0}
-.chip a bdi{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:46vw}
-.chip button{width:22px;height:22px;border-radius:50%;color:var(--mut);font-size:12px}
-.chip.busy{opacity:.7}
+.gchips{display:flex;flex-wrap:wrap;gap:6px}
+.gchips:not(:empty){margin-top:8px}
+.gchip{display:inline-flex;align-items:center;gap:2px;max-width:100%;padding:3px 10px 3px 4px;border-radius:999px;background:var(--pri-soft);color:var(--pri);font-size:13px;font-weight:700}
+.gchip a{display:inline-flex;align-items:center;gap:5px;color:var(--pri);text-decoration:underline dotted;min-width:0}
+.gchip a bdi{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:46vw}
+.gchip button{width:22px;height:22px;border-radius:50%;color:var(--mut);font-size:12px}
+.gchip.busy{opacity:.7}
 .geo a{color:var(--pri);text-decoration:underline;font-weight:800}
 
 /* ===== لوحة الأدمن ===== */
@@ -309,3 +309,6 @@ textarea.inp{min-height:66px;resize:none}
   *{-webkit-print-color-adjust:exact;print-color-adjust:exact}
 }
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+
+.vsep{display:flex;align-items:center;gap:10px;margin:20px 0 4px;color:var(--mut);font-size:12.5px;font-weight:800}
+.vsep::before,.vsep::after{content:'';flex:1;height:1px;background:var(--line)}
