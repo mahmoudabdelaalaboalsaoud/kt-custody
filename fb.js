@@ -72,6 +72,14 @@ if (configured) {
     saveVisit: (uid, id, data) => F.setDoc(F.doc(col(uid, 'visits'), id), data),
     removeVisit: (uid, id) => F.deleteDoc(F.doc(col(uid, 'visits'), id)),
 
+    // جدول العمل (إعداد عام: الأدمن بيكتب والكل بيقرا) + أيام المرضي/الإجازات لكل موظف
+    watchWork: (cb, onErr) => F.onSnapshot(F.doc(db, 'config', 'work'), s => cb(s.exists() ? s.data() : {}), onErr),
+    saveWork: data => F.setDoc(F.doc(db, 'config', 'work'), data),
+    watchDays: (uid, cb, onErr) =>
+      F.onSnapshot(F.query(col(uid, 'days'), F.orderBy('date', 'desc'), F.limit(150)), s => cb(s.docs.map(plain)), onErr),
+    saveDay: (uid, date, data) => F.setDoc(F.doc(col(uid, 'days'), date), { ...data, date }),
+    removeDay: (uid, date) => F.deleteDoc(F.doc(col(uid, 'days'), date)),
+
     saveEntry: (uid, id, data) => F.setDoc(F.doc(col(uid, 'entries'), id), data),
     removeEntry: (uid, id) => F.deleteDoc(F.doc(col(uid, 'entries'), id)),
     saveSettings: (uid, patch) => F.setDoc(settingsRef(uid), patch, { merge: true }),
@@ -108,12 +116,14 @@ if (configured) {
       const snap = await F.getDocs(F.collection(db, 'users'));
       const users = snap.docs.map(plain);
       await Promise.all(users.map(async u => {
-        const [e, st, se, vi] = await Promise.all([
+        const [e, st, se, vi, dy] = await Promise.all([
           F.getDocs(F.query(col(u.id, 'entries'), F.where('settled', '==', false))),
           F.getDoc(settingsRef(u.id)),
           F.getDocs(F.query(col(u.id, 'settlements'), F.orderBy('number', 'desc'), F.limit(30))),
-          F.getDocs(F.query(col(u.id, 'visits'), F.orderBy('date', 'desc'), F.limit(80)))
+          F.getDocs(F.query(col(u.id, 'visits'), F.orderBy('date', 'desc'), F.limit(80))),
+          F.getDocs(F.query(col(u.id, 'days'), F.orderBy('date', 'desc'), F.limit(150)))
         ]);
+        u.days = dy.docs.map(plain);
         u.entries = e.docs.map(plain);
         u.settings = st.exists() ? st.data() : {};
         u.settlements = se.docs.map(plain);
@@ -127,11 +137,13 @@ if (configured) {
       const snap = await F.getDocs(F.collection(db, 'users'));
       const users = snap.docs.map(plain);
       await Promise.all(users.map(async u => {
-        const [st, e, v] = await Promise.all([
+        const [st, e, v, dy] = await Promise.all([
           F.getDoc(settingsRef(u.id)),
           F.getDocs(F.query(col(u.id, 'entries'), F.where('date', '>=', a), F.where('date', '<=', b))),
-          F.getDocs(F.query(col(u.id, 'visits'), F.where('date', '>=', a), F.where('date', '<=', b)))
+          F.getDocs(F.query(col(u.id, 'visits'), F.where('date', '>=', a), F.where('date', '<=', b))),
+          F.getDocs(F.query(col(u.id, 'days'), F.where('date', '>=', a), F.where('date', '<=', b)))
         ]);
+        u.mDays = dy.docs.map(plain);
         u.settings = st.exists() ? st.data() : {};
         u.mEntries = e.docs.map(plain);
         u.mVisits = v.docs.map(plain);

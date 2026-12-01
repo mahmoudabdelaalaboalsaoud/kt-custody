@@ -1,7 +1,7 @@
 // عهدة كيم تيك — الإصدار 2
 import { configured, api } from './fb.js';
 
-const APP_V = '2.6.0';
+const APP_V = '2.7.0';
 const ADMIN_EMAILS = ['mahmoudabdelaalaboalsaoud@gmail.com']; // للعرض فقط — الحماية الفعلية في firestore.rules
 
 /* ============ أدوات صغيرة ============ */
@@ -91,7 +91,7 @@ const S = {
   adminPage: 'home', rep: { state: 'idle', ym: '', users: [], at: 0, err: '' }, restore: null,
   err: '', editId: null, stmt: null, settling: false,
   isAdmin: false, adminSel: null, admin: { state: 'idle', users: [], at: 0, err: '' },
-  installEvt: null, profSynced: false
+  installEvt: null, profSynced: false, work: {}, days: [], dayT: null, wk: null
 };
 const cfgOf = s => ({ ...DEF, ...(s || {}) });
 const cfg = () => cfgOf(S.settings);
@@ -202,7 +202,7 @@ function mainView() {
 
 function rowHtml(e, withDate, ro) {
   const t = TYPES[e.type] || TYPES.other, inc = e.type === 'custody';
-  const sub = (withDate ? dm(e.date) + ' · ' : '') + (tripOpen(e) ? '⚠ النهاية ناقصة' + (e.note ? ' · ' + e.note : '') : (e.note || t.label));
+  const sub = (withDate ? dm(e.date) + ' · ' : '') + (!ro && e.type !== 'custody' ? offTag(e.date) : '') + (tripOpen(e) ? '⚠ النهاية ناقصة' + (e.note ? ' · ' + e.note : '') : (e.note || t.label));
   const inner = `<span class="ico t-${e.type}">${ic(t.icon, 20)}</span>
     <span class="mid"><b>${descHtml(e)}</b><small>${esc(sub)}</small></span>
     <span class="amt ${inc ? 'in' : ''}">${N(e.amount, inc ? '+' : '')}</span>`;
@@ -239,6 +239,7 @@ function homeView() {
   const recent = [...S.entries].sort(byDesc).slice(0, 6);
   return `
   ${installBanner()}
+  ${dayCardHtml()}
   ${dueFollowups().length ? `<button class="notice" data-act="tab" data-tab="visits">${ic('pin', 18)}<span>عندك ${dueFollowups().length} متابعة مستحقة أو متأخرة</span></button>` : ''}
   ${S.entries.some(tripOpen) ? `<button class="notice" data-act="tab" data-tab="log">${ic('route', 18)}<span>عندك ${S.entries.filter(tripOpen).length} مشوار ناقص نقطة النهاية</span></button>` : ''}
   ${staleDays() >= 7 ? `<button class="notice" data-act="tab" data-tab="settle">${ic('receipt', 18)}<span>أقدم حركة مفتوحة من ${staleDays()} يوم — وقت التصفية</span></button>` : ''}
@@ -323,6 +324,117 @@ function settleView() {
     : '<div class="empty">لسه ما فيش كشوف سابقة</div>'}`;
 }
 
+/* ============ جدول العمل والإجازات ============ */
+const WORK_DEF = { days: [6, 0, 1, 2, 3, 4], from: '09:00', to: '16:00', holidays: [] };   // السبت → الخميس، 9 ص – 4 م
+const DAY_AR = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
+const DAY_ORDER = [6, 0, 1, 2, 3, 4, 5];
+const DAYKIND = { work: 'يوم عمل', off: 'إجازة أسبوعية', holiday: 'إجازة رسمية', sick: 'مرضي', leave: 'إجازة اعتيادية' };
+const workCfg = () => ({ ...WORK_DEF, ...(S.work || {}), days: Array.isArray(S.work?.days) ? S.work.days : WORK_DEF.days, holidays: Array.isArray(S.work?.holidays) ? S.work.holidays : [] });
+const marksOf = list => Object.fromEntries((list || []).map(d => [d.date, d]));
+const wdayOf = date => { const [y, m, d] = date.split('-').map(Number); return new Date(y, m - 1, d).getDay(); };
+function dayKindOf(date, marks, w) {
+  const m = marks[date];
+  if (m && (m.type === 'sick' || m.type === 'leave')) return m.type;
+  if (w.holidays.some(h => h.date === date)) return 'holiday';
+  return w.days.includes(wdayOf(date)) ? 'work' : 'off';
+}
+const holidayName = (date, w) => (w.holidays.find(h => h.date === date) || {}).name || '';
+const hh = t => { const [h, m] = String(t || '').split(':').map(Number); if (Number.isNaN(h)) return ''; return `${h % 12 || 12}${m ? ':' + pad(m) : ''} ${h >= 12 ? 'م' : 'ص'}`; };
+// علامة صغيرة على حركة أو زيارة اتسجلت في يوم مش يوم عمل
+const offTag = date => { const k = dayKindOf(date, marksOf(S.days), workCfg()); return k === 'work' ? '' : `(${DAYKIND[k]}) `; };
+
+function dayCardHtml() {
+  const w = workCfg(), t = today(), k = dayKindOf(t, marksOf(S.days), w);
+  const extra = k === 'holiday' ? holidayName(t, w) : k === 'sick' || k === 'leave' ? (marksOf(S.days)[t]?.note || '') : '';
+  const sub = k === 'work' ? `ساعات العمل ${hh(w.from)} – ${hh(w.to)}` : extra || 'مفيش شغل النهاردة';
+  return `<div class="daycard k-${k}"><span class="dot"></span>
+    <span class="mid"><b>النهاردة ${DAY_AR[wdayOf(t)]} — ${DAYKIND[k]}</b><small>${esc(sub)}</small></span>
+    <button class="link" data-act="dayOpen">${k === 'sick' || k === 'leave' ? 'تعديل' : 'علّم يوم'}</button></div>`;
+}
+
+function openDaySheet(uid, date) {
+  const own = uid === S.user.uid;
+  S.dayT = { uid, type: 'sick' };
+  const list = (own ? S.days : (adminUser(uid)?.days || [])).slice(0, 8);
+  const d0 = date || today();
+  showSheet(`
+  <div class="sheet-h"><b>تعليم يوم${own ? '' : ' — ' + esc(adminName(adminUser(uid) || {}))}</b><button class="icon-btn" data-act="closeSheet" aria-label="إغلاق">${ic('x')}</button></div>
+  <form id="dayForm" autocomplete="off" novalidate>
+    <div class="reschips">${[['sick', 'مرضي'], ['leave', 'إجازة اعتيادية'], ['work', 'يوم عمل عادي']].map(([k, l]) =>
+      `<button type="button" class="chip ${k === 'sick' ? 'on' : ''}" data-act="dayType" data-k="${k}">${l}</button>`).join('')}</div>
+    <input type="hidden" name="dtype" value="sick">
+    <div class="pair">
+      <label class="fld"><span>من تاريخ</span><input class="inp" type="date" name="d1" value="${esc(d0)}"></label>
+      <label class="fld"><span>إلى (لو أكتر من يوم)</span><input class="inp" type="date" name="d2" value=""></label>
+    </div>
+    <label class="fld"><span>ملاحظة (اختياري)</span><input class="inp" name="dnote" placeholder="مثلاً: تقرير طبي"></label>
+    <p class="hint">«يوم عمل عادي» بيشيل علامة المرضي أو الإجازة من الأيام المختارة. الإجازات الرسمية والجمعة بتتحسب تلقائي.</p>
+    ${list.length ? `<div class="sec"><span>آخر الأيام المعلّمة</span></div><div class="list">${list.map(m => `
+      <div class="row"><span class="mid"><b>${dmy(m.date)} · ${DAY_AR[wdayOf(m.date)]}</b><small>${esc(DAYKIND[m.type] || m.type)}${m.note ? ' — ' + esc(m.note) : ''}</small></span>
+        <button type="button" class="link" data-act="dayDel" data-d="${esc(m.date)}">مسح</button></div>`).join('')}</div>` : ''}
+    <div class="sheet-actions"><button class="btn pri block" type="submit">حفظ</button></div>
+  </form>`);
+}
+function afterDayChange(uid) { if (uid !== S.user.uid) loadAdmin(); }
+function saveDayForm() {
+  const f = $('#dayForm'), g = n => (f.querySelector(`[name=${n}]`)?.value || '').trim();
+  const { uid } = S.dayT, type = g('dtype'), d1 = g('d1'), d2 = g('d2') || d1;
+  if (!d1) return toast('اختار التاريخ');
+  if (d2 < d1) return toast('تاريخ النهاية قبل البداية');
+  const dates = []; for (let d = d1; d <= d2 && dates.length < 62; d = addDays(d, 1)) dates.push(d);
+  if (dates.length >= 62 && d2 > dates[61]) return toast('أقصى مدة 62 يوم في المرة');
+  const note = g('dnote'), by = S.user.email || '';
+  Promise.all(dates.map(d => type === 'work' ? api.removeDay(uid, d) : api.saveDay(uid, d, { type, note, by, ts: Date.now() })))
+    .then(() => afterDayChange(uid)).catch(e => toast('تعذر الحفظ: ' + (e.code || e.message)));
+  requestClose();
+  toast(type === 'work' ? 'اتشالت العلامة ✓' : `اتعلّم ${dates.length > 1 ? dates.length + ' أيام' : 'اليوم'} ✓`);
+}
+
+/* إعدادات العمل (الأدمن) */
+function openWorkSheet() {
+  const w = workCfg();
+  S.wk = { holidays: w.holidays.map(h => ({ ...h })) };
+  showSheet(`
+  <div class="sheet-h"><b>إعدادات العمل والإجازات</b><button class="icon-btn" data-act="closeSheet" aria-label="إغلاق">${ic('x')}</button></div>
+  <form id="workForm" autocomplete="off" novalidate>
+    <div class="fld" style="margin-top:0"><span>أيام العمل</span>
+      <div class="reschips">${DAY_ORDER.map(d => `<label class="chip dchip"><input type="checkbox" name="wd" value="${d}" ${w.days.includes(d) ? 'checked' : ''}><span>${DAY_AR[d]}</span></label>`).join('')}</div></div>
+    <div class="pair">
+      <label class="fld"><span>بداية العمل</span><input class="inp" type="time" name="wfrom" value="${esc(w.from)}"></label>
+      <label class="fld"><span>نهاية العمل</span><input class="inp" type="time" name="wto" value="${esc(w.to)}"></label>
+    </div>
+    <div class="sec"><span>الإجازات الرسمية</span></div>
+    <div class="vadd"><input class="inp" type="date" name="hdate"><input class="inp" name="hname" placeholder="الاسم (مثلاً: عيد الأضحى)" data-add="holAdd">
+      <button type="button" class="btn sm" data-act="holAdd" aria-label="إضافة">+</button></div>
+    <div id="holList"></div>
+    <div class="sheet-actions"><button class="btn pri block" type="submit">حفظ</button></div>
+  </form>`);
+  holRefresh();
+}
+function holRefresh() {
+  const el = $('#holList'); if (!el || !S.wk) return;
+  const list = [...S.wk.holidays].sort((a, b) => (a.date < b.date ? -1 : 1));
+  el.innerHTML = list.length ? `<div class="list" style="margin-top:8px">${list.map(h => `
+    <div class="row"><span class="mid"><b>${esc(h.name || 'إجازة رسمية')}</b><small>${dmy(h.date)} · ${DAY_AR[wdayOf(h.date)]}</small></span>
+      <button type="button" class="link" data-act="holDel" data-d="${esc(h.date)}">مسح</button></div>`).join('')}</div>`
+    : '<p class="hint">لسه ما فيش إجازات رسمية مسجّلة.</p>';
+}
+function saveWorkForm() {
+  const f = $('#workForm'); vfHolFlush();
+  const days = $$('[name=wd]:checked', f).map(x => +x.value);
+  if (!days.length) return toast('اختار يوم عمل واحد على الأقل');
+  const from = f.querySelector('[name=wfrom]').value || WORK_DEF.from, to = f.querySelector('[name=wto]').value || WORK_DEF.to;
+  if (to <= from) return toast('نهاية العمل لازم تكون بعد البداية');
+  api.saveWork({ days, from, to, holidays: S.wk.holidays, updatedAt: Date.now() })
+    .catch(e => toast('تعذر الحفظ: ' + (e.code || e.message)));
+  requestClose(); toast('اتحفظت إعدادات العمل ✓');
+}
+function vfHolFlush() {
+  const f = $('#workForm'); if (!f || !S.wk) return;
+  const date = f.querySelector('[name=hdate]').value, name = f.querySelector('[name=hname]').value.trim();
+  if (date && !S.wk.holidays.some(h => h.date === date)) S.wk.holidays.push({ date, name });
+}
+
 /* ============ الزيارات (تقرير النشاط اليومي) ============ */
 const RESULTS = { interested: 'مهتم', quote: 'طلب عرض سعر', won: 'تم البيع', later: 'مؤجل', lost: 'غير مهتم' };
 const PURPOSES = ['زيارة تعريفية', 'عرض منتجات', 'متابعة عرض سعر', 'تحصيل', 'تسليم', 'شكوى / دعم'];
@@ -345,7 +457,7 @@ const dueFollowups = () => S.visits.filter(v => v.followUp && !v.done && v.follo
 
 function visitRow(v, opt = {}) {
   const r = RESULTS[v.result];
-  const sub = [opt.date ? dm(v.date) : '', v.time, v.place, v.person].filter(Boolean).join(' · ');
+  const sub = [opt.date ? dm(v.date) : '', v.time, opt.ro ? '' : offTag(v.date).trim(), v.place, v.person].filter(Boolean).join(' · ');
   const inner = `<span class="ico rs-${v.result || 'none'}">${ic('pin', 20)}</span>
     <span class="mid"><b>${esc(v.client || '—')}</b><small>${esc(sub)}</small></span>
     ${r ? `<span class="pill rs-${v.result}">${r}</span>` : ''}`;
@@ -650,7 +762,10 @@ function adminView() {
     <div class="stat"><small>زيارات آخر 7 أيام</small><b>${tot.vweek}</b></div>
     <div class="stat"><small>كشوف تنتظر الاعتماد</small><b>${tot.pending.length}</b></div>
   </div>
-  <button class="btn block" data-act="repOpen">${ic('receipt', 20)} تقارير شهرية وتصدير Excel</button>
+  <div class="btns" style="grid-template-columns:repeat(2,1fr)">
+    <button class="btn" data-act="repOpen">${ic('receipt', 20)}<span>تقارير شهرية</span></button>
+    <button class="btn" data-act="workOpen">${ic('refresh', 20)}<span>أيام العمل والإجازات</span></button>
+  </div>
   <div class="card"><h3>توزيع المصروفات</h3><div class="bars">${bar('trip', tot.trip)}${bar('meal', tot.meal)}${bar('other', tot.other)}</div></div>
   <div class="sec"><span>كشوف تنتظر الاعتماد</span></div>
   ${tot.pending.length ? `<div class="list">${tot.pending.slice(0, 12).map(p => `
@@ -692,6 +807,10 @@ function adminDetail(r) {
     <button class="btn" data-act="admCsv" ${u.entries?.length ? '' : 'disabled'}>${ic('download', 22)}<span>Excel</span></button>
     <button class="btn" data-act="admVReport" ${u.visits?.length ? '' : 'disabled'}>${ic('pin', 22)}<span>تقرير الزيارات</span></button>
   </div>
+  <div class="sec"><span>المرضي والإجازات</span><button class="link" data-act="admDayAdd">+ تعليم يوم</button></div>
+  ${(u.days || []).length ? `<div class="list">${u.days.slice(0, 10).map(m => `
+    <div class="row"><span class="mid"><b>${dmy(m.date)} · ${DAY_AR[wdayOf(m.date)]}</b><small>${esc(DAYKIND[m.type] || m.type)}${m.note ? ' — ' + esc(m.note) : ''}</small></span>
+      <button class="link" data-act="admDayDel" data-d="${esc(m.date)}">مسح</button></div>`).join('')}</div>` : '<div class="empty">مفيش أيام معلّمة</div>'}
   <div class="sec"><span>الكشوف</span></div>
   ${sets.length ? `<div class="list">${sets.map(s => `
     <button class="row" data-act="admSt" data-u="${esc(u.id)}" data-id="${esc(s.id)}">
@@ -728,12 +847,20 @@ async function loadReports(ym) {
 }
 
 function repCalc() {
-  const R = S.rep, months = Array.from({ length: 6 }, (_, i) => ymAdd(R.ym, i - 5));
+  const R = S.rep, months = Array.from({ length: 6 }, (_, i) => ymAdd(R.ym, i - 5)), w = workCfg(), t0 = today();
   const rows = R.users.map(u => {
+    const marks = marksOf(u.mDays);
     const per = months.map(m => {
       const es = (u.mEntries || []).filter(e => (e.date || '').startsWith(m));
       const vs = (u.mVisits || []).filter(v => (v.date || '').startsWith(m));
-      return { m, es, vs, st: summarize(es, 0), nv: vs.length, won: vs.filter(v => v.result === 'won').length };
+      // أيام العمل الفعلية (لحد النهاردة) والمرضي والإجازات والأيام اللي مفيهاش أي نشاط
+      const active = new Set([...es.filter(e => e.type !== 'custody').map(e => e.date), ...vs.map(v => v.date)]);
+      const cnt = { work: 0, off: 0, holiday: 0, sick: 0, leave: 0 }; let idle = 0;
+      for (let d = `${m}-01`; d <= ymEnd(m) && d <= t0; d = addDays(d, 1)) {
+        const k = dayKindOf(d, marks, w); cnt[k]++;
+        if (k === 'work' && !active.has(d)) idle++;
+      }
+      return { m, es, vs, st: summarize(es, 0), nv: vs.length, won: vs.filter(v => v.result === 'won').length, ...cnt, idle };
     });
     return { u, name: adminName(u) || 'بدون اسم', per, cur: per[5] };
   }).filter(r => r.per.some(p => p.es.length || p.nv)).sort((a, b) => b.cur.st.spent - a.cur.st.spent);
@@ -775,7 +902,8 @@ function reportsView() {
   <div class="sec"><span>الموظفين — ${ymLabel(R.ym)}</span></div>
   ${rows.length ? `<div class="list">${rows.map(r => `
     <div class="row"><span class="av">${esc(initials(r.name))}</span>
-      <span class="mid"><b>${esc(r.name)}</b><small>${r.cur.st.nt + r.cur.st.nm + r.cur.st.no} مصروف · ${r.cur.nv} زيارة${r.cur.won ? ' · ' + r.cur.won + ' صفقة' : ''}</small></span>
+      <span class="mid"><b>${esc(r.name)}</b><small>${r.cur.st.nt + r.cur.st.nm + r.cur.st.no} مصروف · ${r.cur.nv} زيارة${r.cur.won ? ' · ' + r.cur.won + ' صفقة' : ''}</small>
+        <small>${r.cur.work} يوم عمل${r.cur.sick ? ' · ' + r.cur.sick + ' مرضي' : ''}${r.cur.leave ? ' · ' + r.cur.leave + ' إجازة' : ''}${r.cur.idle ? ' · ' + r.cur.idle + ' بدون نشاط' : ''}</small></span>
       <span class="amt">${N(r.cur.st.spent)}</span></div>`).join('')}</div>`
     : '<div class="empty">مفيش نشاط في الفترة دي</div>'}`;
 }
@@ -809,14 +937,14 @@ async function repExport() {
   toast('جارٍ تجهيز ملف Excel…');
   try {
     const { months, rows } = repCalc(), ym = R.ym;
-    const sum = [['الموظف', 'مشاوير', 'مواصلات', 'إفطار', 'مصروفات أخرى', 'إجمالي المصروفات', 'زيارات', 'صفقات تمت']];
+    const sum = [['الموظف', 'مشاوير', 'مواصلات', 'إفطار', 'مصروفات أخرى', 'إجمالي المصروفات', 'زيارات', 'صفقات تمت', 'أيام العمل', 'إجازات رسمية', 'مرضي', 'إجازة اعتيادية', 'أيام بدون نشاط']];
     const six = [['الموظف', ...months.map(ymLabel)]];
     const mov = [['الموظف', 'التاريخ', 'النوع', 'من', 'إلى', 'البند', 'المبلغ', 'ملاحظات']];
     const vis = [['الموظف', 'التاريخ', 'الوقت', 'العميل', 'المكان', 'الشخص', 'المهمات', 'النتيجة', 'ملاحظات', 'اتعلمت', 'الخطوة الجاية', 'الموقع']];
-    const T = [0, 0, 0, 0, 0, 0, 0, 0];
+    const T = Array(13).fill(0);
     for (const r of rows) {
       const c = r.cur.st;
-      const line = [c.nt, c.trip, c.meal, c.other, c.spent, r.cur.nv, r.cur.won];
+      const line = [c.nt, c.trip, c.meal, c.other, c.spent, r.cur.nv, r.cur.won, r.cur.work, r.cur.holiday, r.cur.sick, r.cur.leave, r.cur.idle];
       line.forEach((v, i) => { T[i + 1] += v; });
       sum.push([r.name, ...line]);
       six.push([r.name, ...r.per.map(p => p.st.spent)]);
@@ -827,7 +955,7 @@ async function repExport() {
     sum.push(['الإجمالي', ...T.slice(1).map(round2)]);
     six.push(['الإجمالي', ...months.map((_, i) => round2(rows.reduce((s, r) => s + r.per[i].st.spent, 0)))]);
     await xlsxDownload(`taqrir-shahri-${ym}.xlsx`, [
-      ['ملخص ' + ymLabel(ym), sum, [22, 10, 12, 12, 14, 16, 10, 10]],
+      ['ملخص ' + ymLabel(ym), sum, [22, 10, 12, 12, 14, 16, 10, 10, 12, 12, 10, 14, 14]],
       ['آخر 6 شهور', six, [22, ...months.map(() => 14)]],
       ['حركات الشهر', mov, [20, 12, 12, 16, 16, 16, 10, 30]],
       ['الزيارات', vis, [20, 12, 8, 20, 20, 18, 16, 14, 30, 24, 40]]
@@ -1393,6 +1521,31 @@ const ACTIONS = {
   /* --- الزيارات --- */
   vAdd: () => openVisitSheet(),
   vEdit: el => openVisitSheet({ id: el.dataset.id }),
+  dayOpen: () => openDaySheet(S.user.uid),
+  dayType: el => {
+    const f = $('#dayForm'); f.querySelector('[name=dtype]').value = el.dataset.k;
+    $$('.reschips .chip', f).forEach(b => b.classList.toggle('on', b === el));
+  },
+  dayDel: el => {
+    const { uid } = S.dayT, d = el.dataset.d;
+    api.removeDay(uid, d).then(() => afterDayChange(uid)).catch(e => toast('تعذر المسح: ' + (e.code || e.message)));
+    const u = uid === S.user.uid ? null : adminUser(uid);
+    if (u) u.days = (u.days || []).filter(x => x.date !== d);
+    else S.days = S.days.filter(x => x.date !== d);
+    openDaySheet(uid); toast('اتمسح ✓');
+  },
+  admDayAdd: () => { const u = adminUser(S.adminSel); if (u) openDaySheet(u.id); },
+  admDayDel: el => {
+    const u = adminUser(S.adminSel); if (!u) return;
+    api.removeDay(u.id, el.dataset.d).catch(e => toast('تعذر المسح: ' + (e.code || e.message)));
+    u.days = (u.days || []).filter(x => x.date !== el.dataset.d); render(); toast('اتمسح ✓');
+  },
+  workOpen: () => openWorkSheet(),
+  holAdd: () => {
+    vfHolFlush(); const f = $('#workForm');
+    f.querySelector('[name=hdate]').value = ''; f.querySelector('[name=hname]').value = ''; holRefresh();
+  },
+  holDel: el => { S.wk.holidays = S.wk.holidays.filter(h => h.date !== el.dataset.d); holRefresh(); },
   vfAddPlace: () => {
     const i = $('#visitForm [name=place]'), v = i.value.trim();
     if (v && !S.vf.places.includes(v)) S.vf.places.push(v);
@@ -1533,6 +1686,8 @@ document.addEventListener('submit', ev => {
   if (id === 'entryForm') saveEntry(false);
   else if (id === 'settingsForm') saveSettings();
   else if (id === 'visitForm') saveVisit();
+  else if (id === 'dayForm') saveDayForm();
+  else if (id === 'workForm') saveWorkForm();
   else if (id === 'loginForm') doAuth('login');
 });
 // ملاحظات المهام بتتحفظ في الحالة أول بأول، وEnter في خانات الإضافة بيضيف بدل ما يحفظ الزيارة
@@ -1598,13 +1753,16 @@ function startWatchers(uid) {
     }, watchErr),
     api.watchEntries(uid, (list, info) => { S.entries = list; noteSync('e', info); S.err = ''; renderSoon(); }, watchErr),
     api.watchSettlements(uid, (list, info) => { S.settlements = list; noteSync('c', info); renderSoon(); }, watchErr),
-    api.watchVisits(uid, (list, info) => { S.visits = list; noteSync('v', info); renderSoon(); }, watchErr)
+    api.watchVisits(uid, (list, info) => { S.visits = list; noteSync('v', info); renderSoon(); }, watchErr),
+    api.watchWork(w => { S.work = w; renderSoon(); }, e => console.warn('work', e)),
+    api.watchDays(uid, list => { S.days = list; renderSoon(); }, e => console.warn('days', e))
   ];
 }
 function stopWatchers() {
   unsubs.forEach(u => { try { u(); } catch (e) { /* ignore */ } });
   unsubs = []; S.entries = []; S.settings = {}; S.settlements = [];
   S.sync = { e: false, s: false, c: false, v: false }; S.visits = []; S.isAdmin = false; S.adminSel = null;
+  S.work = {}; S.days = []; S.dayT = null; S.wk = null;
   S.admin = { state: 'idle', users: [], at: 0, err: '' }; S.profSynced = false;
   S.rep = { state: 'idle', ym: '', users: [], at: 0, err: '' }; S.adminPage = 'home';
 }

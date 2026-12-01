@@ -1,6 +1,6 @@
 // Service Worker — التطبيق يفتح فوراً وبدون إنترنت
 // ⚠ غيّر رقم النسخة تحت مع كل تحديث للملفات علشان الكاش يتجدد ويظهر تنبيه "نسخة جديدة"
-const V = 'kt-custody-v11';
+const V = 'kt-custody-v12';
 const SHELL = [
   '/vendor/html2canvas.min.js', '/vendor/xlsx.mini.min.js',
   '/', '/index.html', '/styles.css', '/app.js', '/fb.js', '/firebase-config.js',

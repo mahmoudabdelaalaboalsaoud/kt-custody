@@ -19,6 +19,12 @@ service cloud.firestore {
       allow write: if false;
     }
 
+    // جدول العمل العام (أيام العمل، المواعيد، الإجازات الرسمية): الكل يقرا والأدمن بس يكتب
+    match /config/{id} {
+      allow read: if signedIn();
+      allow write: if isAdmin();
+    }
+
     match /users/{uid} {
       // ملف الموظف (الإيميل + الاسم + آخر ظهور)
       allow read: if signedIn() && (request.auth.uid == uid || isAdmin());
@@ -32,6 +38,11 @@ service cloud.firestore {
       match /visits/{id} {
         allow read: if signedIn() && (request.auth.uid == uid || isAdmin());
         allow write: if signedIn() && request.auth.uid == uid;
+      }
+
+      // أيام المرضي / الإجازة الاعتيادية: الموظف يعلّم يومه والأدمن يراجع ويعدّل
+      match /days/{date} {
+        allow read, write: if signedIn() && (request.auth.uid == uid || isAdmin());
       }
 
       match /meta/{id} {
