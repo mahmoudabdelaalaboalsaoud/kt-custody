@@ -225,6 +225,8 @@ textarea.inp{min-height:66px;resize:none}
 .chk{display:flex;align-items:center;gap:10px;margin-top:12px;padding:12px 14px;border:1.5px solid var(--line);border-radius:13px;font-weight:700;cursor:pointer}
 .chk input{width:20px;height:20px;accent-color:var(--pri);flex:none}
 .geo{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:11px 14px;border-radius:13px;background:var(--bg);font-size:14px;font-weight:600}
+.geo2{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px}
+.geo2 .btn,.geo2 .geo{min-height:46px;font-size:13px;padding:8px 10px;justify-content:center}
 .geo.ok{background:var(--pri-soft);color:var(--pri)}
 .geo a{color:var(--pri);text-decoration:underline;font-weight:800}
 

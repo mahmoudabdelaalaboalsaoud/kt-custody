@@ -1,7 +1,7 @@
 // عهدة كيم تيك — الإصدار 2
 import { configured, api } from './fb.js';
 
-const APP_V = '2.3.0';
+const APP_V = '2.3.1';
 const ADMIN_EMAILS = ['mahmoudabdelaalaboalsaoud@gmail.com']; // للعرض فقط — الحماية الفعلية في firestore.rules
 
 /* ============ أدوات صغيرة ============ */
@@ -113,11 +113,12 @@ function summarize(items, opening) {
   return r;
 }
 const periodItems = end => S.entries.filter(e => e.date <= end).sort(byAsc);
-const toItem = e => ({ date: e.date, type: e.type, from: e.from || '', to: e.to || '', title: e.title || '', note: e.note || '', amount: e.amount });
-const descText = e => e.type === 'trip' ? `${e.from || '؟'} ← ${e.to || '؟'}`
+const toItem = e => ({ date: e.date, type: e.type, from: e.from || (e.fromGeo ? 'موقع محدد' : ''), to: e.to || (e.toGeo ? 'موقع محدد' : ''), title: e.title || '', note: e.note || '', amount: e.amount });
+const ptName = (n, g) => n || (g ? 'موقع محدد' : '؟');
+const descText = e => e.type === 'trip' ? `${ptName(e.from, e.fromGeo)} ← ${ptName(e.to, e.toGeo)}`
   : e.type === 'meal' ? 'إفطار' : e.type === 'custody' ? 'استلام عهدة' : (e.title || 'مصروف');
 const descHtml = e => e.type === 'trip'
-  ? `<bdi>${esc(e.from || '؟')}</bdi> ← <bdi>${esc(e.to || '؟')}</bdi>` : esc(descText(e));
+  ? `<bdi>${esc(ptName(e.from, e.fromGeo))}</bdi> ← <bdi>${esc(ptName(e.to, e.toGeo))}</bdi>` : esc(descText(e));
 
 function buildDraft(entries, c, end) {
   const items = entries.filter(e => e.date <= end).sort(byAsc);
@@ -201,7 +202,7 @@ function mainView() {
 
 function rowHtml(e, withDate, ro) {
   const t = TYPES[e.type] || TYPES.other, inc = e.type === 'custody';
-  const sub = (withDate ? dm(e.date) + ' · ' : '') + (e.note || t.label);
+  const sub = (withDate ? dm(e.date) + ' · ' : '') + (tripOpen(e) ? '⚠ النهاية ناقصة' + (e.note ? ' · ' + e.note : '') : (e.note || t.label));
   const inner = `<span class="ico t-${e.type}">${ic(t.icon, 20)}</span>
     <span class="mid"><b>${descHtml(e)}</b><small>${esc(sub)}</small></span>
     <span class="amt ${inc ? 'in' : ''}">${N(e.amount, inc ? '+' : '')}</span>`;
@@ -239,6 +240,7 @@ function homeView() {
   return `
   ${installBanner()}
   ${dueFollowups().length ? `<button class="notice" data-act="tab" data-tab="visits">${ic('pin', 18)}<span>عندك ${dueFollowups().length} متابعة مستحقة أو متأخرة</span></button>` : ''}
+  ${S.entries.some(tripOpen) ? `<button class="notice" data-act="tab" data-tab="log">${ic('route', 18)}<span>عندك ${S.entries.filter(tripOpen).length} مشوار ناقص نقطة النهاية</span></button>` : ''}
   ${staleDays() >= 7 ? `<button class="notice" data-act="tab" data-tab="settle">${ic('receipt', 18)}<span>أقدم حركة مفتوحة من ${staleDays()} يوم — وقت التصفية</span></button>` : ''}
   ${!c.employee ? `<button class="notice" data-act="settings">${ic('user', 18)}<span>اكتب اسمك في الإعدادات علشان يظهر في كشف التصفية</span></button>` : ''}
   <section class="bal ${neg ? 'neg' : ''}">
@@ -1024,6 +1026,7 @@ function openEntrySheet(o = {}) {
     title: e?.title ?? o.title ?? '', amount: e ? e.amount : (o.amount ?? ''), date: e?.date || o.date || today(), note: e?.note ?? ''
   };
   if (!e && d.type === 'meal' && d.amount === '') d.amount = cfg().mealPrice;
+  S.eGeo = { from: e?.fromGeo || o.fromGeo || null, to: e?.toGeo || o.toGeo || null }; S.eBusy = '';
   showSheet(`
   <div class="sheet-h"><b>${e ? 'تعديل حركة' : 'حركة جديدة'}</b><button class="icon-btn" data-act="closeSheet" aria-label="إغلاق">${ic('x')}</button></div>
   <form id="entryForm" data-type="${d.type}" autocomplete="off" novalidate>
@@ -1033,6 +1036,8 @@ function openEntrySheet(o = {}) {
       <button type="button" class="swap" data-act="swap" aria-label="عكس الاتجاه">${ic('swap', 20)}</button>
       <label class="fld"><span>إلى</span><input class="inp" name="to" list="dl-places" value="${esc(d.to)}" placeholder="نقطة النهاية" enterkeyhint="next"></label>
     </div>
+    <div class="geo2" id="geoPts" data-only="trip">${ptsHtml()}</div>
+    <p class="hint" data-only="trip" style="margin:6px 2px 0">ممكن تسجّل البداية دلوقتي وتكمّل النهاية بعد ما توصل من تعديل الحركة.</p>
     <label class="fld" data-only="other"><span>المصروف</span><input class="inp" name="title" list="dl-titles" value="${esc(d.title)}" placeholder="مثلاً: بنزين، شحن، ضيافة"></label>
     <label class="fld"><span>المبلغ</span><div class="amount-w"><input class="inp amount" name="amount" inputmode="decimal" value="${esc(d.amount)}" placeholder="0"><b>ج.م</b></div></label>
     ${e ? '' : '<label class="chk" data-only="trip"><input type="checkbox" name="round"><span>ذهاب وعودة — يتسجل مشوارين بنفس المبلغ</span></label>'}
@@ -1051,11 +1056,36 @@ function openEntrySheet(o = {}) {
   syncForm(f);
   if (!e) setTimeout(() => {
     const t = f.dataset.type, q = n => f.querySelector(`[name=${n}]`);
-    const el = t === 'trip' ? (!d.from ? q('from') : !d.to ? q('to') : q('amount'))
+    const el = t === 'trip' ? (!d.from ? q('from') : q('amount'))
       : t === 'other' ? (!d.title ? q('title') : q('amount')) : q('amount');
     el?.focus();
   }, 80);
 }
+/* --- مواقع المشوار (بداية / نهاية) --- */
+function ptsHtml() {
+  const G = S.eGeo || {}, W = { from: 'البداية', to: 'النهاية' };
+  return ['from', 'to'].map(w => {
+    if (S.eBusy === w) return '<div class="geo">جارٍ التحديد…</div>';
+    const g = G[w];
+    return g ? `<div class="geo ok">${ic('pin', 16)}<span>${W[w]} ✓</span><a href="${mapUrl(g)}" target="_blank" rel="noopener">خريطة</a>
+      <button type="button" class="link" data-act="ptClear" data-w="${w}">مسح</button></div>`
+      : `<button type="button" class="btn" data-act="ptGet" data-w="${w}">${ic('pin', 18)} موقع ${W[w]}</button>`;
+  }).join('');
+}
+function getPt(w) {
+  const box = () => { const b = $('#geoPts'); if (b) b.innerHTML = ptsHtml(); };
+  if (!navigator.geolocation) return toast('الجهاز مش بيدعم تحديد الموقع');
+  S.eBusy = w; box();
+  navigator.geolocation.getCurrentPosition(p => {
+    S.eGeo[w] = { lat: +p.coords.latitude.toFixed(6), lng: +p.coords.longitude.toFixed(6), acc: Math.round(p.coords.accuracy || 0) };
+    S.eBusy = ''; box();
+  }, err => {
+    S.eBusy = ''; box();
+    toast(err && err.code === 1 ? 'اسمح للموقع من إعدادات المتصفح وجرّب تاني' : 'تعذر تحديد الموقع — جرّب في مكان مفتوح', null, 3500);
+  }, { enableHighAccuracy: true, timeout: 12000, maximumAge: 15000 });
+}
+const tripOpen = e => e.type === 'trip' && !e.to && !e.toGeo;
+
 function syncForm(f) { $$('[data-only]', f).forEach(x => { x.hidden = x.dataset.only !== f.dataset.type; }); }
 
 function readForm() {
@@ -1063,12 +1093,13 @@ function readForm() {
   const type = f.dataset.type;
   return {
     type, amount: round2(parseNum(g('amount'))), date: g('date') || today(), note: g('note'),
-    from: type === 'trip' ? g('from') : '', to: type === 'trip' ? g('to') : '', title: type === 'other' ? g('title') : ''
+    from: type === 'trip' ? g('from') : '', to: type === 'trip' ? g('to') : '', title: type === 'other' ? g('title') : '',
+    fromGeo: type === 'trip' ? S.eGeo?.from || null : null, toGeo: type === 'trip' ? S.eGeo?.to || null : null
   };
 }
 function validate(d) {
   if (!(d.amount > 0)) return 'اكتب المبلغ';
-  if (d.type === 'trip' && (!d.from || !d.to)) return 'اكتب نقطة البداية والنهاية';
+  if (d.type === 'trip' && !d.from && !d.fromGeo) return 'اكتب نقطة البداية أو سجّل موقعها';
   if (d.type === 'other' && !d.title) return 'اكتب اسم المصروف';
   return '';
 }
@@ -1091,13 +1122,15 @@ function saveEntry(more) {
   const old = editing ? S.entries.find(e => e.id === editing) : null;
   const id = editing || api.newId(uid);
   const round = !editing && d.type === 'trip' && !!$('#entryForm [name=round]')?.checked;
+  if (round && !d.to && !d.toGeo) return toast('الذهاب والعودة محتاج نقطة النهاية');
   const ts = old?.ts || Date.now();
   const fail = e => toast('تعذر الحفظ: ' + (e.code || e.message));
   api.saveEntry(uid, id, { ...d, settled: false, ts }).catch(fail);
-  if (round) api.saveEntry(uid, api.newId(uid), { ...d, from: d.to, to: d.from, settled: false, ts: ts + 1 }).catch(fail);
-  if (d.type === 'trip' && !editing) bumpRoute(d.from, d.to, d.amount, round);
-  const msg = round ? 'اتسجل مشوارين (ذهاب وعودة) ✓' : 'اتحفظ ✓';
-  if (more && !editing) { openEntrySheet({ type: d.type, from: round ? d.from : d.to, date: d.date }); toast(msg); }
+  if (round) api.saveEntry(uid, api.newId(uid), { ...d, from: d.to, to: d.from, fromGeo: d.toGeo, toGeo: d.fromGeo, settled: false, ts: ts + 1 }).catch(fail);
+  if (d.type === 'trip' && !editing && d.from && d.to) bumpRoute(d.from, d.to, d.amount, round);
+  const open = d.type === 'trip' && !d.to && !d.toGeo;
+  const msg = round ? 'اتسجل مشوارين (ذهاب وعودة) ✓' : open ? 'اتحفظ — كمّل النهاية بعد ما توصل' : 'اتحفظ ✓';
+  if (more && !editing) { openEntrySheet({ type: d.type, from: round ? d.from : d.to, fromGeo: round ? d.fromGeo : d.toGeo, date: d.date }); toast(msg); }
   else { requestClose(); toast(msg); }
 }
 
@@ -1174,6 +1207,7 @@ function openSettleConfirm() {
   <div class="line"><span>الفترة</span><span>${dmy(items[0].date)} – ${dmy(end)}</span></div>
   <div class="line"><span>إجمالي المصروفات</span><b>${N(st.spent)} ج</b></div>
   <div class="line fin ${st.closing < 0 ? 'neg' : ''}"><span>${st.closing < 0 ? 'مستحق لك' : 'المتبقي معاك'}</span><span>${N(Math.abs(st.closing))} ج</span></div>
+  ${items.some(tripOpen) ? `<div class="notice">${ic('route', 18)}<span>${items.filter(tripOpen).length} مشوار نهايته ناقصة — هتظهر «؟» في الكشف. كمّلهم الأول لو تحب.</span></div>` : ''}
   <p class="hint">بعد التأكيد هتتقفل الحركات دي وتتنقل لكشف رقم ${pad4((c.counter || 0) + 1)}، والرصيد هيترحّل للفترة الجاية.</p>
   <div class="sheet-actions">
     <button class="btn pri block" data-act="confirmSettle">${ic('check', 20)} تأكيد وإنشاء الكشف</button>
@@ -1215,8 +1249,10 @@ const ACTIONS = {
   saveMore: () => saveEntry(true),
   backTrip: () => {
     const e = S.entries.find(x => x.id === S.editId); if (!e) return;
-    openEntrySheet({ type: 'trip', from: e.to, to: e.from, amount: e.amount, date: e.date });
+    openEntrySheet({ type: 'trip', from: e.to, to: e.from, fromGeo: e.toGeo, toGeo: e.fromGeo, amount: e.amount, date: e.date });
   },
+  ptGet: el => getPt(el.dataset.w),
+  ptClear: el => { S.eGeo[el.dataset.w] = null; const b = $('#geoPts'); if (b) b.innerHTML = ptsHtml(); },
   geoGet: () => getGeo(false),
   geoClear: () => { S.vGeo = null; const b = $('#geoBox'); if (b) b.innerHTML = geoBoxHtml(); },
   repOpen: () => { S.adminPage = 'reports'; render(); window.scrollTo(0, 0); if (S.rep.state === 'idle') loadReports(ymNow()); },
