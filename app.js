@@ -1,7 +1,7 @@
 // عهدة كيم تيك — الإصدار 2
 import { configured, api } from './fb.js';
 
-const APP_V = '2.3.1';
+const APP_V = '2.4.0';
 const ADMIN_EMAILS = ['mahmoudabdelaalaboalsaoud@gmail.com']; // للعرض فقط — الحماية الفعلية في firestore.rules
 
 /* ============ أدوات صغيرة ============ */
@@ -1032,12 +1032,12 @@ function openEntrySheet(o = {}) {
   <form id="entryForm" data-type="${d.type}" autocomplete="off" novalidate>
     <div class="seg">${Object.entries(TYPES).map(([k, t]) => `<button type="button" data-act="seg" data-type="${k}" class="${k === d.type ? 'on' : ''}">${t.short}</button>`).join('')}</div>
     <div class="route" data-only="trip">
-      <label class="fld"><span>من</span><input class="inp" name="from" list="dl-places" value="${esc(d.from)}" placeholder="نقطة البداية" enterkeyhint="next"></label>
+      <label class="fld"><span class="lbl">من<button type="button" class="gps-pill" data-act="ptGet" data-w="from" aria-label="تحديد البداية بالـ GPS">${ic('pin', 13)} GPS</button></span><input class="inp" name="from" list="dl-places" value="${esc(d.from)}" placeholder="نقطة البداية" enterkeyhint="next"></label>
       <button type="button" class="swap" data-act="swap" aria-label="عكس الاتجاه">${ic('swap', 20)}</button>
-      <label class="fld"><span>إلى</span><input class="inp" name="to" list="dl-places" value="${esc(d.to)}" placeholder="نقطة النهاية" enterkeyhint="next"></label>
+      <label class="fld"><span class="lbl">إلى<button type="button" class="gps-pill" data-act="ptGet" data-w="to" aria-label="تحديد النهاية بالـ GPS">${ic('pin', 13)} GPS</button></span><input class="inp" name="to" list="dl-places" value="${esc(d.to)}" placeholder="نقطة النهاية" enterkeyhint="next"></label>
     </div>
-    <div class="geo2" id="geoPts" data-only="trip">${ptsHtml()}</div>
-    <p class="hint" data-only="trip" style="margin:6px 2px 0">ممكن تسجّل البداية دلوقتي وتكمّل النهاية بعد ما توصل من تعديل الحركة.</p>
+    <div class="chips" id="geoPts" data-only="trip">${ptsHtml()}</div>
+    <p class="hint" data-only="trip" style="margin:6px 2px 0">دوس <b>GPS</b> جنب أي نقطة يكتب اسم مكانك ويحفظ موقعه — والاسم يفتح الخريطة.</p>
     <label class="fld" data-only="other"><span>المصروف</span><input class="inp" name="title" list="dl-titles" value="${esc(d.title)}" placeholder="مثلاً: بنزين، شحن، ضيافة"></label>
     <label class="fld"><span>المبلغ</span><div class="amount-w"><input class="inp amount" name="amount" inputmode="decimal" value="${esc(d.amount)}" placeholder="0"><b>ج.م</b></div></label>
     ${e ? '' : '<label class="chk" data-only="trip"><input type="checkbox" name="round"><span>ذهاب وعودة — يتسجل مشوارين بنفس المبلغ</span></label>'}
@@ -1067,18 +1067,32 @@ function ptsHtml() {
   return ['from', 'to'].map(w => {
     if (S.eBusy === w) return '<div class="geo">جارٍ التحديد…</div>';
     const g = G[w];
-    return g ? `<div class="geo ok">${ic('pin', 16)}<span>${W[w]} ✓</span><a href="${mapUrl(g)}" target="_blank" rel="noopener">خريطة</a>
-      <button type="button" class="link" data-act="ptClear" data-w="${w}">مسح</button></div>`
-      : `<button type="button" class="btn" data-act="ptGet" data-w="${w}">${ic('pin', 18)} موقع ${W[w]}</button>`;
+    return g ? `<span class="chip"><a href="${mapUrl(g)}" target="_blank" rel="noopener">${ic('pin', 14)}<bdi>${esc(g.name || 'موقع ' + W[w])}</bdi></a><button type="button" data-act="ptClear" data-w="${w}" aria-label="مسح">✕</button></span>` : '';
   }).join('');
+}
+async function placeName(lat, lng) {
+  const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 6000);
+  try {
+    const r = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&accept-language=ar&zoom=18&lat=${lat}&lon=${lng}`, { signal: ctl.signal });
+    const j = await r.json(), a = j.address || {};
+    const road = a.road || a.pedestrian || '', area = a.suburb || a.neighbourhood || a.city_district || a.city || a.town || a.village || '';
+    return (j.name || (road && area ? road + ' - ' + area : road || area) || '').trim();
+  } catch (e) { return ''; } finally { clearTimeout(t); }
 }
 function getPt(w) {
   const box = () => { const b = $('#geoPts'); if (b) b.innerHTML = ptsHtml(); };
   if (!navigator.geolocation) return toast('الجهاز مش بيدعم تحديد الموقع');
   S.eBusy = w; box();
-  navigator.geolocation.getCurrentPosition(p => {
-    S.eGeo[w] = { lat: +p.coords.latitude.toFixed(6), lng: +p.coords.longitude.toFixed(6), acc: Math.round(p.coords.accuracy || 0) };
-    S.eBusy = ''; box();
+  navigator.geolocation.getCurrentPosition(async p => {
+    const g = { lat: +p.coords.latitude.toFixed(6), lng: +p.coords.longitude.toFixed(6), acc: Math.round(p.coords.accuracy || 0) };
+    const name = await placeName(g.lat, g.lng);
+    if (name) g.name = name;
+    S.eGeo[w] = g; S.eBusy = ''; box();
+    const inp = $(`#entryForm [name=${w}]`);
+    if (inp) {
+      if (name) inp.value = name;
+      else toast('اتسجل الموقع — اكتب الاسم بإيدك (مفيش نت للاسم)', null, 3500);
+    }
   }, err => {
     S.eBusy = ''; box();
     toast(err && err.code === 1 ? 'اسمح للموقع من إعدادات المتصفح وجرّب تاني' : 'تعذر تحديد الموقع — جرّب في مكان مفتوح', null, 3500);
