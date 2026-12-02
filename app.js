@@ -1,7 +1,7 @@
 // عهدة كيم تيك — الإصدار 2
 import { configured, api } from './fb.js';
 
-const APP_V = '2.7.1';
+const APP_V = '2.7.2';
 const ADMIN_EMAILS = ['mahmoudabdelaalaboalsaoud@gmail.com']; // للعرض فقط — الحماية الفعلية في firestore.rules
 
 /* ============ أدوات صغيرة ============ */
@@ -1811,7 +1811,11 @@ if ('serviceWorker' in navigator) {
     if (!had) { had = true; return; }
     toast('في نسخة جديدة من التطبيق', { label: 'تحديث', fn: () => location.reload() }, 12000);
   });
-  window.addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(() => {}));
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('/sw.js').catch(() => {});
+    // نطلب من المتصفح ميمسحش كاش التطبيق وبيانات الأوفلاين لما المساحة تقل
+    try { navigator.storage?.persist?.(); } catch (e) { /* ignore */ }
+  });
 }
 
 if (!configured) render();
