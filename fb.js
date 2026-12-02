@@ -87,6 +87,8 @@ if (configured) {
 
     // استنى لحد ما كل التعديلات المعلّقة تترفع للسيرفر
     sync: () => F.waitForPendingWrites(db),
+    // نصحّي اتصال فايربيس بعد رجوع النت (بدل ما نستنى مهلة إعادة المحاولة)
+    kick: async () => { await F.disableNetwork(db); await F.enableNetwork(db); },
 
     // إقفال الفترة: كشف + تعليم الحركات كمصفّاة + ترحيل الرصيد (على دفعات)
     closePeriod: (uid, settlement, entryIds, settingsPatch) => {

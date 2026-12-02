@@ -1,7 +1,7 @@
 // عهدة كيم تيك — الإصدار 2
 import { configured, api } from './fb.js';
 
-const APP_V = '2.7.0';
+const APP_V = '2.7.1';
 const ADMIN_EMAILS = ['mahmoudabdelaalaboalsaoud@gmail.com']; // للعرض فقط — الحماية الفعلية في firestore.rules
 
 /* ============ أدوات صغيرة ============ */
@@ -131,7 +131,8 @@ const draftData = () => buildDraft(S.entries, cfg(), S.endDate || today());
 const syncState = () => !S.online ? 'off' : (S.sync.e || S.sync.s || S.sync.c || S.sync.v) ? 'wait' : 'ok';
 const syncBadge = () => {
   const k = syncState();
-  return `<button class="sync ${k}" data-act="syncnow" aria-label="حالة المزامنة"><i></i>${{ ok: 'متزامن', wait: 'جارٍ المزامنة…', off: 'أوفلاين' }[k]}</button>`;
+  const pend = Object.values(S.sync).some(Boolean);
+  return `<button class="sync ${k}" data-act="syncnow" aria-label="حالة المزامنة"><i></i>${{ ok: 'متزامن', wait: 'جارٍ المزامنة…', off: pend ? 'أوفلاين · معلّق' : 'أوفلاين' }[k]}</button>`;
 };
 function noteSync(key, info) {
   S.sync[key] = !!info.pending;
@@ -707,6 +708,11 @@ function visitsCsv(d) {
 /* ============ لوحة الأدمن ============ */
 async function loadAdmin() {
   if (S.admin.state === 'loading') return;
+  if (!S.online) {
+    toast('لوحة الإدارة محتاجة إنترنت', null, 3000);
+    if (!S.admin.users.length) { S.admin.state = 'error'; S.admin.err = 'لوحة الإدارة محتاجة إنترنت — ارجع لها لما النت يرجع'; render(); }
+    return;
+  }
   S.admin.state = 'loading'; S.admin.err = ''; render();
   try {
     S.admin.users = await api.adminLoad();
@@ -834,6 +840,11 @@ const kfmt = n => n >= 10000 ? (n / 1000).toFixed(n >= 100000 ? 0 : 1).replace(/
 async function loadReports(ym) {
   const R = S.rep;
   if (R.state === 'loading') return;
+  if (!S.online) {
+    toast('التقارير محتاجة إنترنت', null, 3000);
+    if (!R.users.length) { R.state = 'error'; R.err = 'التقارير محتاجة إنترنت — ارجع لها لما النت يرجع'; render(); }
+    return;
+  }
   R.ym = ym || R.ym || ymNow(); R.state = 'loading'; R.err = ''; render();
   try {
     R.users = await api.adminMonths(ymAdd(R.ym, -5) + '-01', ymEnd(R.ym));
@@ -1499,7 +1510,11 @@ const ACTIONS = {
     if (!S.online) return toast('مفيش إنترنت — بياناتك محفوظة وهتتزامن لما يرجع', null, 3200);
     if (syncState() === 'ok') return toast(S.lastSync ? `كل بياناتك متزامنة ✓ (${hm(S.lastSync)})` : 'كل بياناتك متزامنة ✓');
     toast('جارٍ المزامنة…');
-    try { await api.sync(); toast('تمت المزامنة ✓'); } catch (e) { toast('تعذرت المزامنة: ' + (e.code || e.message)); }
+    try {
+      api.kick?.().catch(() => {});
+      await Promise.race([api.sync(), new Promise((_, rej) => setTimeout(() => rej(new Error('النت ضعيف — هتكمل لوحدها في الخلفية')), 20000))]);
+      toast('تمت المزامنة ✓');
+    } catch (e) { toast('تعذرت المزامنة: ' + (e.code || e.message), null, 3500); }
   },
   install: async () => {
     const ev = S.installEvt;
@@ -1767,7 +1782,11 @@ function stopWatchers() {
   S.rep = { state: 'idle', ym: '', users: [], at: 0, err: '' }; S.adminPage = 'home';
 }
 
-window.addEventListener('online', () => { S.online = true; renderSoon(); });
+window.addEventListener('online', () => {
+  S.online = true; renderSoon();
+  // لو فيه تعديلات معلّقة وقت ما النت رجع: صحّي الاتصال بعد ثانيتين لو لسه ما اترفعتش
+  setTimeout(() => { if (S.user && S.online && Object.values(S.sync).some(Boolean)) api.kick?.().catch(() => {}); }, 2000);
+});
 window.addEventListener('offline', () => { S.online = false; renderSoon(); });
 
 // تثبيت التطبيق
