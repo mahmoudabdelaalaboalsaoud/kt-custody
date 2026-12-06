@@ -1,7 +1,7 @@
 // عهدة كيم تيك — الإصدار 2
 import { configured, api } from './fb.js';
 
-const APP_V = '2.8.1';
+const APP_V = '2.8.2';
 const ADMIN_EMAILS = ['mahmoudabdelaalaboalsaoud@gmail.com']; // للعرض فقط — الحماية الفعلية في firestore.rules
 
 /* ============ أدوات صغيرة ============ */
@@ -439,7 +439,7 @@ function vfHolFlush() {
 /* ============ الزيارات (تقرير النشاط اليومي) ============ */
 const RESULTS = { interested: 'مهتم', quote: 'طلب عرض سعر', won: 'تم البيع', later: 'مؤجل', lost: 'غير مهتم', other: 'أخرى' };
 // اسم النتيجة: لو «أخرى» بنعرض اللي اتكتب بإيدك
-const resLabel = v => v.result === 'other' ? (v.resultText || RESULTS.other) : (resLabel(v));
+const resLabel = v => v.result === 'other' ? (v.resultText || RESULTS.other) : (RESULTS[v.result] || '');
 const PURPOSES = ['زيارة تعريفية', 'عرض منتجات', 'متابعة عرض سعر', 'تحصيل', 'تسليم', 'شكوى / دعم'];
 
 function addDays(s, n) {
