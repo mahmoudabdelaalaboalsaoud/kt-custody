@@ -1,7 +1,7 @@
 // عهدة كيم تيك — الإصدار 2
 import { configured, api } from './fb.js';
 
-const APP_V = '2.7.2';
+const APP_V = '2.8.0';
 const ADMIN_EMAILS = ['mahmoudabdelaalaboalsaoud@gmail.com']; // للعرض فقط — الحماية الفعلية في firestore.rules
 
 /* ============ أدوات صغيرة ============ */
@@ -493,21 +493,34 @@ function visitsView() {
   <button class="btn block" style="margin-top:12px" data-act="vReport" ${list.length ? '' : 'disabled'}>${ic('receipt', 20)} تقرير ${names[S.vRange]} (صورة / واتساب / Excel)</button>`;
 }
 
-/* --- زيارة متعددة: أماكن مستهدفة + مهمات + أشخاص (بيرجع للحقول النصية القديمة عشان التقارير) --- */
+/* --- زيارة متعددة: جهة + أقسام (لكل قسم أشخاصه) + مهمات (بيرجع للحقول النصية القديمة عشان التقارير) --- */
 const TASK_KINDS = ['تقديم أوراق', 'سحب أجهزة', 'متابعة مستحقات', 'صيانة جهاز', ...PURPOSES];
 const ROLES = ['مدير مشتريات', 'عميد الكلية', 'مدير معمل', 'مسؤول معمل', 'محاسب', 'مهندس صيانة'];
 const vPlaces = v => Array.isArray(v.places) ? v.places : (v.place ? [v.place] : []);
 const vTasks = v => Array.isArray(v.tasks) ? v.tasks : (v.purpose ? [{ k: v.purpose, note: '', done: false }] : []);
-const vPeople = v => Array.isArray(v.people) ? v.people : (v.person ? [{ n: v.person, r: '' }] : []);
+const vPeople = v => Array.isArray(v.people) ? v.people : (v.person && !Array.isArray(v.depts) ? [{ n: v.person, r: '' }] : []);
+// الأقسام داخل الجهة (المعمل المرجعي، المكتب الفني…) وكل قسم ليه أشخاصه
+const vDepts = v => Array.isArray(v.depts) ? v.depts : vPlaces(v).map(n => ({ name: n, people: [] }));
+const cloneDepts = list => list.map(d => ({ name: d.name, people: (d.people || []).map(p => ({ ...p })) }));
+const personStr = F => [...F.depts.filter(d => d.people.length).map(d => `${d.name}: ${d.people.map(personText).join('، ')}`),
+  F.people.map(personText).join('، ')].filter(Boolean).join(' ؛ ');
 const personText = p => p.r ? `${p.n} (${p.r})` : p.n;
 const taskText = t => `${t.done ? '✓ ' : ''}${t.k}${t.note ? ': ' + t.note : ''}`;
 
 function vfRefresh() {
   const F = S.vf; if (!F) return;
+  const keep = {};   // اللي اتكتب في خانات الأشخاص ولسه ما اتضافش
+  $$('.vdept').forEach(c => { keep[c.dataset.di] = [c.querySelector('[data-f=n]').value, c.querySelector('[data-f=r]').value]; });
   const set = (id, h) => { const el = $('#' + id); if (el) el.innerHTML = h; };
-  const chip = (txt, w, i, em) => `<span class="vchip"><bdi>${esc(txt)}</bdi>${em ? `<em>${esc(em)}</em>` : ''}<button type="button" data-act="vfDel" data-w="${w}" data-i="${i}" aria-label="حذف">✕</button></span>`;
-  set('vfPlaces', F.places.map((p, i) => chip(p, 'places', i)).join(''));
-  set('vfPeople', F.people.map((p, i) => chip(p.n, 'people', i, p.r)).join(''));
+  const chip = (p, di, pi) => `<span class="vchip"><bdi>${esc(p.n)}</bdi>${p.r ? `<em>${esc(p.r)}</em>` : ''}<button type="button" data-act="vfDelP" data-di="${di}" data-i="${pi}" aria-label="حذف">✕</button></span>`;
+  const card = (title, di, people, removable) => `<div class="vdept" data-di="${di}">
+    <div class="vdh"><b>${esc(title)}</b>${removable ? `<button type="button" class="x" data-act="vfDelDept" data-i="${di}" aria-label="حذف القسم">✕</button>` : ''}</div>
+    <div class="vchips">${people.map((p, pi) => chip(p, di, pi)).join('')}</div>
+    <div class="vadd"><input class="inp" data-f="n" placeholder="اسم الشخص" data-add="vfAddPerson">
+      <input class="inp" data-f="r" list="dl-roles" placeholder="الوظيفة" data-add="vfAddPerson">
+      <button type="button" class="btn sm" data-act="vfAddPerson" aria-label="إضافة شخص">+</button></div></div>`;
+  set('vfDepts', F.depts.map((d, i) => card(d.name, i, d.people, true)).join('') + card('أشخاص من الجهة (بدون قسم)', -1, F.people, false));
+  $$('.vdept').forEach(c => { const k = keep[c.dataset.di]; if (k) { c.querySelector('[data-f=n]').value = k[0]; c.querySelector('[data-f=r]').value = k[1]; } });
   const on = new Set(F.tasks.map(t => t.k));
   set('vfTasks', `<div class="reschips">${TASK_KINDS.map(k => `<button type="button" class="chip ${on.has(k) ? 'on' : ''}" data-act="vfKind" data-k="${esc(k)}">${esc(k)}</button>`).join('')}</div>` +
     F.tasks.map((t, i) => `<div class="vtask ${t.done ? 'done' : ''}">
@@ -515,24 +528,27 @@ function vfRefresh() {
       <b>${esc(t.k)}</b>
       <input class="inp" data-ti="${i}" value="${esc(t.note || '')}" placeholder="تفاصيل (اختياري)">
       <button type="button" class="x" data-act="vfDel" data-w="tasks" data-i="${i}" aria-label="حذف">✕</button></div>`).join(''));
-  const cnt = { vnP: F.places.length, vnT: F.tasks.length, vnH: F.people.length };
+  const cnt = { vnP: F.depts.length, vnT: F.tasks.length };
   for (const k in cnt) { const el = $('#' + k); if (el) el.textContent = cnt[k] || ''; }
 }
 // أي حاجة مكتوبة في خانات الإضافة ولسه ما اتضافتش
 function vfFlush() {
   const f = $('#visitForm'), F = S.vf; if (!f || !F) return;
   const val = n => (f.querySelector(`[name=${n}]`)?.value || '').trim();
-  const p = val('place'); if (p && !F.places.includes(p)) F.places.push(p);
+  const dn = val('deptIn'); if (dn && !F.depts.some(d => d.name === dn)) F.depts.push({ name: dn, people: [] });
   const t = val('taskIn'); if (t && !F.tasks.some(x => x.k === t)) F.tasks.push({ k: t, note: '', done: false });
-  const n = val('pName'); if (n) F.people.push({ n, r: val('pRole') });
+  $$('.vdept', f).forEach(c => {
+    const n = c.querySelector('[data-f=n]').value.trim(), r = c.querySelector('[data-f=r]').value.trim(), di = +c.dataset.di;
+    if (n) (di < 0 ? F.people : F.depts[di].people).push({ n, r });
+  });
 }
 
 function openVisitSheet(o = {}) {
   const v = o.id ? S.visits.find(x => x.id === o.id) : null;
   if (o.id && !v) return;
   S.editVisit = v ? v.id : null;
-  S.vGeo = v?.geo || null;
-  S.vf = { places: [...vPlaces(v || o)], tasks: vTasks(v || {}).map(t => ({ ...t })), people: vPeople(v || o).map(p => ({ ...p })) };
+  S.vGeo = v?.geo || o.geo || null;
+  S.vf = { depts: cloneDepts(vDepts(v || o)), tasks: vTasks(v || {}).map(t => ({ ...t })), people: vPeople(v || o).map(p => ({ ...p })) };
   const d = {
     client: v?.client ?? o.client ?? '', result: v?.result ?? '', note: v?.note ?? '', pending: v?.pending ?? '', next: v?.next ?? '', followUp: v?.followUp ?? '',
     date: v?.date || vSel(), time: v?.time || nowHM()
@@ -546,24 +562,19 @@ function openVisitSheet(o = {}) {
       <label class="fld" style="margin-top:4px"><span>تاريخ الزيارة</span><input class="inp" type="date" name="date" value="${esc(d.date)}"></label>
       <label class="fld" style="margin-top:4px"><span>الوقت</span><input class="inp" type="time" name="time" value="${esc(d.time)}"></label>
     </div>
-    <label class="fld"><span>العميل / الجهة</span><input class="inp" name="client" list="dl-clients" value="${esc(d.client)}" placeholder="اسم الشركة أو المعمل"></label>
+    <label class="fld"><span>العميل / الجهة</span><input class="inp" name="client" list="dl-clients" value="${esc(d.client)}" placeholder="مثلاً: مستشفى عين شمس"></label>
+    <div class="georow"><button type="button" class="gps-pill" data-act="geoGet" aria-label="تحديد موقع الجهة بالـ GPS">${ic('pin', 13)} موقع الجهة (GPS)</button>
+      <span class="gchips" id="geoBox">${geoBoxHtml()}</span></div>
     <div class="vsecs">
-    ${sec('الأماكن المستهدفة', 'vnP', `
-      <div class="vadd"><input class="inp" name="place" list="dl-vplaces" placeholder="مثلاً: معمل النانو تكنولوجي" data-add="vfAddPlace">
-        <button type="button" class="btn sm" data-act="vfAddPlace" aria-label="إضافة مكان">+</button>
-        <button type="button" class="gps-pill" data-act="geoGet" aria-label="تحديد المكان بالـ GPS">${ic('pin', 13)} GPS</button></div>
-      <div class="gchips" id="geoBox">${geoBoxHtml()}</div>
-      <div class="vchips" id="vfPlaces"></div>`, true)}
+    ${sec('الأقسام والأشخاص', 'vnP', `
+      <p class="hint" style="margin:0 0 8px">الأقسام جوه الجهة، مثلاً: المعمل المرجعي، مركز الأجهزة الطبية، المكتب الفني. كل قسم ليه أشخاصه.</p>
+      <div class="vadd"><input class="inp" name="deptIn" list="dl-vplaces" placeholder="اسم القسم" data-add="vfAddDept">
+        <button type="button" class="btn sm" data-act="vfAddDept" aria-label="إضافة قسم">+</button></div>
+      <div id="vfDepts"></div>`, true)}
     ${sec('المهمات', 'vnT', `
       <div id="vfTasks"></div>
       <div class="vadd"><input class="inp" name="taskIn" placeholder="مهمة تانية…" data-add="vfAddTask">
         <button type="button" class="btn sm" data-act="vfAddTask" aria-label="إضافة مهمة">+</button></div>`, true)}
-    ${sec('الأشخاص اللي قابلتهم', 'vnH', `
-      <div class="vadd"><input class="inp" name="pName" placeholder="الاسم" data-add="vfAddPerson">
-        <input class="inp" name="pRole" list="dl-roles" placeholder="الوظيفة" data-add="vfAddPerson">
-        <button type="button" class="btn sm" data-act="vfAddPerson" aria-label="إضافة شخص">+</button></div>
-      <div class="reschips" style="margin-top:8px">${ROLES.map(r => `<button type="button" class="chip" data-act="vfRole" data-r="${esc(r)}">${esc(r)}</button>`).join('')}</div>
-      <div class="vchips" id="vfPeople"></div>`, true)}
     ${sec('النتيجة والملاحظات', 'vnR', `
       <div class="fld" style="margin-top:0"><span>النتيجة</span><div class="reschips">${Object.entries(RESULTS).map(([k, l]) =>
         `<button type="button" class="chip ${d.result === k ? 'on' : ''}" data-act="vRes" data-r="${k}">${l}</button>`).join('')}</div>
@@ -575,8 +586,8 @@ function openVisitSheet(o = {}) {
       <label class="fld"><span>موعد المتابعة</span><input class="inp" type="date" name="followUp" value="${esc(d.followUp)}"></label>`, !!(d.next || d.followUp))}
     </div>
     <datalist id="dl-clients">${uniq('client').map(p => `<option value="${esc(p)}">`).join('')}</datalist>
-    <datalist id="dl-vplaces">${[...new Set(S.visits.flatMap(vPlaces))].slice(0, 80).map(p => `<option value="${esc(p)}">`).join('')}</datalist>
-    <datalist id="dl-roles">${[...new Set([...ROLES, ...S.visits.flatMap(x => vPeople(x).map(p => p.r))].filter(Boolean))].map(p => `<option value="${esc(p)}">`).join('')}</datalist>
+    <datalist id="dl-vplaces">${[...new Set(S.visits.flatMap(x => vDepts(x).map(d => d.name)))].slice(0, 80).map(p => `<option value="${esc(p)}">`).join('')}</datalist>
+    <datalist id="dl-roles">${[...new Set([...ROLES, ...S.visits.flatMap(x => [...vPeople(x), ...vDepts(x).flatMap(d => d.people || [])].map(p => p.r))].filter(Boolean))].map(p => `<option value="${esc(p)}">`).join('')}</datalist>
     <div class="sheet-actions">
       <button class="btn pri block" type="submit">حفظ</button>
       ${v && v.followUp && !v.done ? `<button class="btn block" type="button" data-act="vDone">${ic('check', 18)} تمت المتابعة</button>` : ''}
@@ -589,13 +600,14 @@ function openVisitSheet(o = {}) {
   if (!v && cfg().autoGeo) getGeo(true);
 }
 
-// لما تختار عميل متسجل قبل كده يملّى الأماكن والأشخاص لوحده
+// لما تختار عميل متسجل قبل كده يملّى الأقسام وأشخاصها وموقعه لوحده
 function fillFromClient(name) {
   const f = $('#visitForm'); if (!f || !name || !S.vf) return;
   const last = S.visits.find(v => v.client === name); if (!last) return;
-  if (!S.vf.places.length && !S.vf.people.length) {
-    S.vf.places = [...vPlaces(last)]; S.vf.people = vPeople(last).map(p => ({ ...p })); vfRefresh();
+  if (!S.vf.depts.length && !S.vf.people.length) {
+    S.vf.depts = cloneDepts(vDepts(last)); S.vf.people = vPeople(last).map(p => ({ ...p })); vfRefresh();
   }
+  if (!S.vGeo && last.geo) { S.vGeo = last.geo; const b = $('#geoBox'); if (b) b.innerHTML = geoBoxHtml(); }
 }
 
 /* --- موقع الزيارة (GPS) --- */
@@ -616,9 +628,9 @@ function getGeo(silent) {
     if (name) g.name = name;
     S.vGeo = g;
     if (box()) box().innerHTML = geoBoxHtml();
-    const inp = $('#visitForm [name=place]');
-    if (inp && name && (!silent || !inp.value)) inp.value = name;
-    else if (inp && !name && !silent) toast('اتسجل الموقع — اكتب العنوان بإيدك (مفيش نت للاسم)', null, 3500);
+    const inp = $('#visitForm [name=client]');
+    if (inp && name && !inp.value.trim()) inp.value = name;
+    else if (!name && !silent) toast('اتسجل الموقع — اكتب العنوان بإيدك (مفيش نت للاسم)', null, 3500);
   }, err => {
     if (box()) box().innerHTML = geoBoxHtml();
     if (!silent) toast(err && err.code === 1 ? 'اسمح للموقع من إعدادات المتصفح وجرّب تاني' : 'تعذر تحديد الموقع — جرّب في مكان مفتوح', null, 3500);
@@ -629,8 +641,9 @@ function saveVisit() {
   const f = $('#visitForm'), g = n => (f.querySelector(`[name=${n}]`)?.value || '').trim();
   vfFlush();
   const F = S.vf;
-  const d = { client: g('client'), place: F.places.join('، '), person: F.people.map(personText).join('، '), purpose: F.tasks.map(t => t.k).join('، '),
-    places: F.places, tasks: F.tasks.map(t => ({ k: t.k, note: (t.note || '').trim(), done: !!t.done })), people: F.people, result: g('result'),
+  const names = F.depts.map(x => x.name);
+  const d = { client: g('client'), place: names.join('، '), person: personStr(F), purpose: F.tasks.map(t => t.k).join('، '),
+    places: names, depts: cloneDepts(F.depts), tasks: F.tasks.map(t => ({ k: t.k, note: (t.note || '').trim(), done: !!t.done })), people: F.people, result: g('result'),
     note: g('note'), pending: g('pending'), next: g('next'), followUp: g('followUp'), date: g('date') || today(), time: g('time') || nowHM(), geo: S.vGeo || null };
   if (!d.client) return toast('اكتب اسم العميل أو الجهة');
   const uid = S.user.uid, editing = S.editVisit, old = editing ? S.visits.find(x => x.id === editing) : null;
@@ -638,7 +651,7 @@ function saveVisit() {
   api.saveVisit(uid, id, { ...d, done: old?.done || false, ts: old?.ts || Date.now() })
     .catch(e => toast('تعذر الحفظ: ' + (e.code || e.message)));
   requestClose();
-  if (!editing) toast('اتسجلت الزيارة ✓', { label: 'سجّل مشوارها', fn: () => openEntrySheet({ type: 'trip', to: d.places[0] || d.client, date: d.date }) }, 6500);
+  if (!editing) toast('اتسجلت الزيارة ✓', { label: 'سجّل مشوارها', fn: () => openEntrySheet({ type: 'trip', to: d.client, toGeo: d.geo, date: d.date }) }, 6500);
   else toast('اتحفظت ✓');
 }
 
@@ -1561,22 +1574,25 @@ const ACTIONS = {
     f.querySelector('[name=hdate]').value = ''; f.querySelector('[name=hname]').value = ''; holRefresh();
   },
   holDel: el => { S.wk.holidays = S.wk.holidays.filter(h => h.date !== el.dataset.d); holRefresh(); },
-  vfAddPlace: () => {
-    const i = $('#visitForm [name=place]'), v = i.value.trim();
-    if (v && !S.vf.places.includes(v)) S.vf.places.push(v);
-    i.value = ''; vfRefresh(); i.focus();
+  vfAddDept: () => {
+    const i = $('#visitForm [name=deptIn]'), v = i.value.trim();
+    if (v && !S.vf.depts.some(d => d.name === v)) S.vf.depts.push({ name: v, people: [] });
+    i.value = ''; vfRefresh();
+    // ركّز على خانة اسم الشخص في القسم الجديد علشان تكمل على طول
+    if (v) $(`.vdept[data-di="${S.vf.depts.findIndex(d => d.name === v)}"] [data-f=n]`)?.focus(); else i.focus();
   },
   vfAddTask: () => {
     const i = $('#visitForm [name=taskIn]'), v = i.value.trim();
     if (v && !S.vf.tasks.some(t => t.k === v)) S.vf.tasks.push({ k: v, note: '', done: false });
     i.value = ''; vfRefresh(); i.focus();
   },
-  vfAddPerson: () => {
-    const n = $('#visitForm [name=pName]'), r = $('#visitForm [name=pRole]');
-    if (n.value.trim()) S.vf.people.push({ n: n.value.trim(), r: r.value.trim() });
-    n.value = ''; r.value = ''; vfRefresh(); n.focus();
+  vfAddPerson: el => {
+    const c = el.closest('.vdept'), n = c.querySelector('[data-f=n]'), r = c.querySelector('[data-f=r]'), di = +c.dataset.di;
+    if (n.value.trim()) (di < 0 ? S.vf.people : S.vf.depts[di].people).push({ n: n.value.trim(), r: r.value.trim() });
+    n.value = ''; r.value = ''; vfRefresh(); $(`.vdept[data-di="${di}"] [data-f=n]`)?.focus();
   },
-  vfRole: el => { const r = $('#visitForm [name=pRole]'); if (r) r.value = el.dataset.r; },
+  vfDelP: el => { const di = +el.dataset.di; (di < 0 ? S.vf.people : S.vf.depts[di].people).splice(+el.dataset.i, 1); vfRefresh(); },
+  vfDelDept: el => { S.vf.depts.splice(+el.dataset.i, 1); vfRefresh(); },
   vfKind: el => {
     const k = el.dataset.k, i = S.vf.tasks.findIndex(t => t.k === k);
     if (i >= 0) S.vf.tasks.splice(i, 1); else S.vf.tasks.push({ k, note: '', done: false });
@@ -1604,7 +1620,7 @@ const ACTIONS = {
   },
   vSame: () => {
     const v = S.visits.find(x => x.id === S.editVisit); if (!v) return;
-    openVisitSheet({ client: v.client, place: v.place, person: v.person });
+    openVisitSheet({ client: v.client, depts: vDepts(v), people: vPeople(v), geo: v.geo });
   },
   vDel: el => {
     if (!el.dataset.arm) {

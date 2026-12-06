@@ -320,6 +320,12 @@ textarea.inp{min-height:66px;resize:none}
 .dchip{cursor:pointer}
 .dchip input{position:absolute;opacity:0;pointer-events:none}
 .dchip:has(input:checked){background:var(--pri);color:var(--on-pri);border-color:var(--pri);font-weight:800}
+.georow{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:8px}
+.vdept{margin-top:10px;padding:10px;border:1px solid var(--line);border-radius:12px}
+.vdh{display:flex;align-items:center;justify-content:space-between;margin-bottom:6px}
+.vdh b{font-size:14.5px}
+.vdh .x{color:var(--mut);width:26px;height:26px}
+.vdept .vchips:not(:empty){margin:0 0 8px}
 .vsecs{display:grid;gap:10px;margin-top:12px}
 .vsec{border:1.5px solid var(--line);border-radius:14px;background:var(--card)}
 .vsec>summary{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:12px 14px;font-weight:800;font-size:15px;cursor:pointer;list-style:none}
