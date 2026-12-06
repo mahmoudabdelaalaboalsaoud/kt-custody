@@ -209,9 +209,10 @@ textarea.inp{min-height:66px;resize:none}
 .rs-won{background:rgba(15,118,110,.2);color:#0f766e}
 .rs-later{background:rgba(180,83,9,.15);color:#b45309}
 .rs-lost{background:rgba(185,28,28,.12);color:#b91c1c}
+.rs-other{background:rgba(124,58,237,.14);color:#7c3aed}
 .rs-none{background:rgba(100,116,139,.15);color:#64748b}
 @media (prefers-color-scheme:dark){
-  .rs-interested{color:#4ade80}.rs-quote{color:#60a5fa}.rs-won{color:#2dd4bf}.rs-later{color:#fbbf24}.rs-lost{color:#f87171}.rs-none{color:#94a3b8}
+  .rs-interested{color:#4ade80}.rs-quote{color:#60a5fa}.rs-won{color:#2dd4bf}.rs-later{color:#fbbf24}.rs-lost{color:#f87171}.rs-none{color:#94a3b8}.rs-other{color:#a78bfa}
 }
 .datebar{display:flex;gap:8px;align-items:center;margin-top:12px}
 .datebar .inp{flex:1;text-align:center;min-height:46px}

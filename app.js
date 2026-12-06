@@ -1,7 +1,7 @@
 // عهدة كيم تيك — الإصدار 2
 import { configured, api } from './fb.js';
 
-const APP_V = '2.8.0';
+const APP_V = '2.8.1';
 const ADMIN_EMAILS = ['mahmoudabdelaalaboalsaoud@gmail.com']; // للعرض فقط — الحماية الفعلية في firestore.rules
 
 /* ============ أدوات صغيرة ============ */
@@ -437,7 +437,9 @@ function vfHolFlush() {
 }
 
 /* ============ الزيارات (تقرير النشاط اليومي) ============ */
-const RESULTS = { interested: 'مهتم', quote: 'طلب عرض سعر', won: 'تم البيع', later: 'مؤجل', lost: 'غير مهتم' };
+const RESULTS = { interested: 'مهتم', quote: 'طلب عرض سعر', won: 'تم البيع', later: 'مؤجل', lost: 'غير مهتم', other: 'أخرى' };
+// اسم النتيجة: لو «أخرى» بنعرض اللي اتكتب بإيدك
+const resLabel = v => v.result === 'other' ? (v.resultText || RESULTS.other) : (resLabel(v));
 const PURPOSES = ['زيارة تعريفية', 'عرض منتجات', 'متابعة عرض سعر', 'تحصيل', 'تسليم', 'شكوى / دعم'];
 
 function addDays(s, n) {
@@ -457,7 +459,7 @@ const dueFollowups = () => S.visits.filter(v => v.followUp && !v.done && v.follo
   .sort((a, b) => (a.followUp < b.followUp ? -1 : 1));
 
 function visitRow(v, opt = {}) {
-  const r = RESULTS[v.result];
+  const r = resLabel(v);
   const sub = [opt.date ? dm(v.date) : '', v.time, opt.ro ? '' : offTag(v.date).trim(), v.place, v.person].filter(Boolean).join(' · ');
   const inner = `<span class="ico rs-${v.result || 'none'}">${ic('pin', 20)}</span>
     <span class="mid"><b>${esc(v.client || '—')}</b><small>${esc(sub)}</small></span>
@@ -550,7 +552,7 @@ function openVisitSheet(o = {}) {
   S.vGeo = v?.geo || o.geo || null;
   S.vf = { depts: cloneDepts(vDepts(v || o)), tasks: vTasks(v || {}).map(t => ({ ...t })), people: vPeople(v || o).map(p => ({ ...p })) };
   const d = {
-    client: v?.client ?? o.client ?? '', result: v?.result ?? '', note: v?.note ?? '', pending: v?.pending ?? '', next: v?.next ?? '', followUp: v?.followUp ?? '',
+    client: v?.client ?? o.client ?? '', result: v?.result ?? '', resultText: v?.resultText ?? '', note: v?.note ?? '', pending: v?.pending ?? '', next: v?.next ?? '', followUp: v?.followUp ?? '',
     date: v?.date || vSel(), time: v?.time || nowHM()
   };
   const sec = (title, n, body, open) => `<details class="vsec" ${open ? 'open' : ''}><summary><span>${title}</span><em id="${n}"></em></summary><div class="vbody">${body}</div></details>`;
@@ -578,7 +580,8 @@ function openVisitSheet(o = {}) {
     ${sec('النتيجة والملاحظات', 'vnR', `
       <div class="fld" style="margin-top:0"><span>النتيجة</span><div class="reschips">${Object.entries(RESULTS).map(([k, l]) =>
         `<button type="button" class="chip ${d.result === k ? 'on' : ''}" data-act="vRes" data-r="${k}">${l}</button>`).join('')}</div>
-        <input type="hidden" name="result" value="${esc(d.result)}"></div>
+        <input type="hidden" name="result" value="${esc(d.result)}">
+        <input class="inp" name="resultText" value="${esc(d.resultText)}" placeholder="اكتب النتيجة بكلامك (مثلاً: هيرجعوا لنا بعد الميزانية)" style="margin-top:8px" ${d.result === 'other' ? '' : 'hidden'}></div>
       <label class="fld"><span>ملاحظات</span><textarea class="inp" name="note" rows="2" placeholder="اللي اتقال / اتفقتوا عليه">${esc(d.note)}</textarea></label>
       <label class="fld"><span>حاجات اتعلمتها</span><textarea class="inp" name="pending" rows="2" placeholder="معلومات جديدة عرفتها من الزيارة دي (منافسين، ميزانية، قرارات…)">${esc(d.pending)}</textarea></label>`, true)}
     ${sec('المتابعة', 'vnF', `
@@ -643,7 +646,7 @@ function saveVisit() {
   const F = S.vf;
   const names = F.depts.map(x => x.name);
   const d = { client: g('client'), place: names.join('، '), person: personStr(F), purpose: F.tasks.map(t => t.k).join('، '),
-    places: names, depts: cloneDepts(F.depts), tasks: F.tasks.map(t => ({ k: t.k, note: (t.note || '').trim(), done: !!t.done })), people: F.people, result: g('result'),
+    places: names, depts: cloneDepts(F.depts), tasks: F.tasks.map(t => ({ k: t.k, note: (t.note || '').trim(), done: !!t.done })), people: F.people, result: g('result') || (g('resultText') ? 'other' : ''), resultText: (g('result') === 'other' || !g('result')) ? g('resultText') : '',
     note: g('note'), pending: g('pending'), next: g('next'), followUp: g('followUp'), date: g('date') || today(), time: g('time') || nowHM(), geo: S.vGeo || null };
   if (!d.client) return toast('اكتب اسم العميل أو الجهة');
   const uid = S.user.uid, editing = S.editVisit, old = editing ? S.visits.find(x => x.id === editing) : null;
@@ -666,7 +669,7 @@ function visitsHtml(d) {
   const multi = d.start !== d.end;
   const rows = d.items.map((v, k) => `<tr><td>${k + 1}</td><td>${multi ? dm(v.date) + ' ' : ''}${esc(v.time || '')}</td>
     <td><b>${esc(v.client)}</b>${v.place ? '<br>' + esc(v.place) : ''}${v.geo ? `<br><a href="${mapUrl(v.geo)}" style="color:#0f766e">موقع مسجّل</a>` : ''}</td><td>${esc(v.person)}</td><td>${vTasks(v).map(t => esc(taskText(t))).join('<br>') || esc(v.purpose || '')}</td>
-    <td>${esc(RESULTS[v.result] || '—')}</td><td>${esc(v.note)}${v.pending ? '<br><b>اتعلمت:</b> ' + esc(v.pending) : ''}</td></tr>`).join('');
+    <td>${esc(resLabel(v) || '—')}</td><td>${esc(v.note)}${v.pending ? '<br><b>اتعلمت:</b> ' + esc(v.pending) : ''}</td></tr>`).join('');
   const chips = Object.keys(RESULTS).filter(k => d.byRes[k]).map(k => `<span class="p-chip">${RESULTS[k]}: ${d.byRes[k]}</span>`).join('');
   const follow = d.follow.filter(v => v.next || v.followUp);
   return `<div class="paper">
@@ -698,7 +701,7 @@ function visitsWa(d) {
     const tk = vTasks(v);
     if (tk.length > 1 || tk[0]?.note || tk[0]?.done) { L.push('   المهمات:'); tk.forEach(t => L.push(`    - ${taskText(t)}`)); }
     else if (v.purpose) L.push(`   الغرض: ${v.purpose}`);
-    if (v.result) L.push(`   النتيجة: ${RESULTS[v.result]}`);
+    if (v.result) L.push(`   النتيجة: ${resLabel(v)}`);
     if (v.note) L.push(`   ملاحظات: ${v.note}`);
     if (v.pending) L.push(`   اتعلمت: ${v.pending}`);
     if (v.geo) L.push(`   الموقع: ${mapUrl(v.geo)}`);
@@ -714,7 +717,7 @@ function visitsWa(d) {
 function visitsCsv(d) {
   const q = v => '"' + String(v ?? '').replace(/"/g, '""') + '"';
   const rows = [['التاريخ', 'الوقت', 'العميل', 'المكان', 'الشخص', 'المهمات', 'النتيجة', 'ملاحظات', 'اتعلمت', 'الخطوة الجاية', 'موعد المتابعة', 'الموقع']];
-  d.items.forEach(v => rows.push([dmy(v.date), v.time, v.client, v.place, v.person, vTasks(v).map(taskText).join('؛ '), RESULTS[v.result] || '', v.note, v.pending || '', v.next, v.followUp ? dmy(v.followUp) : '', v.geo ? mapUrl(v.geo) : '']));
+  d.items.forEach(v => rows.push([dmy(v.date), v.time, v.client, v.place, v.person, vTasks(v).map(taskText).join('؛ '), resLabel(v), v.note, v.pending || '', v.next, v.followUp ? dmy(v.followUp) : '', v.geo ? mapUrl(v.geo) : '']));
   return '﻿' + rows.map(r => r.map(q).join(',')).join('\r\n');
 }
 
@@ -974,7 +977,7 @@ async function repExport() {
       six.push([r.name, ...r.per.map(p => p.st.spent)]);
       [...r.cur.es].sort(byAsc).forEach(e => { if (e.type !== 'custody') mov.push([r.name, dmy(e.date), TYPES[e.type]?.label || e.type, e.from || '', e.to || '', e.title || '', Number(e.amount) || 0, e.note || '']); });
       [...r.cur.vs].sort((a, b) => (a.date + (a.time || '')).localeCompare(b.date + (b.time || '')))
-        .forEach(v => vis.push([r.name, dmy(v.date), v.time || '', v.client || '', v.place || '', v.person || '', v.purpose || '', RESULTS[v.result] || '', v.note || '', v.pending || '', v.next || '', v.geo ? mapUrl(v.geo) : '']));
+        .forEach(v => vis.push([r.name, dmy(v.date), v.time || '', v.client || '', v.place || '', v.person || '', v.purpose || '', resLabel(v), v.note || '', v.pending || '', v.next || '', v.geo ? mapUrl(v.geo) : '']));
     }
     sum.push(['الإجمالي', ...T.slice(1).map(round2)]);
     six.push(['الإجمالي', ...months.map((_, i) => round2(rows.reduce((s, r) => s + r.per[i].st.spent, 0)))]);
@@ -1011,7 +1014,7 @@ async function backupXlsx() {
       st.push([s.number, dmy(s.start), dmy(s.end), s.spent, s.closing, s.status === 'approved' ? 'معتمد' : 'منتظر']));
     const vi = [['التاريخ', 'الوقت', 'العميل', 'المكان', 'الشخص', 'المهمات', 'النتيجة', 'ملاحظات', 'اتعلمت', 'الخطوة الجاية', 'موعد المتابعة', 'الموقع']];
     [...b.visits].sort((a, c) => (a.date || '').localeCompare(c.date || '')).forEach(v =>
-      vi.push([dmy(v.date), v.time || '', v.client || '', v.place || '', v.person || '', v.purpose || '', RESULTS[v.result] || '',
+      vi.push([dmy(v.date), v.time || '', v.client || '', v.place || '', v.person || '', v.purpose || '', resLabel(v),
         v.note || '', v.pending || '', v.next || '', v.followUp ? dmy(v.followUp) : '', v.geo ? mapUrl(v.geo) : '']));
     await xlsxDownload(bkName('xlsx'), [['الحركات', ent, [12, 12, 16, 16, 16, 10, 30, 10, 10]], ['الكشوف', st, [10, 12, 12, 12, 14, 10]], ['الزيارات', vi, [12, 8, 20, 20, 18, 16, 14, 30, 24, 12, 40]]]);
     toast('اتحفظت نسخة Excel ✓');
@@ -1604,6 +1607,8 @@ const ACTIONS = {
     const f = $('#visitForm'), inp = f.querySelector('[name=result]'), k = el.dataset.r;
     inp.value = inp.value === k ? '' : k;
     $$('.reschips .chip', f).forEach(b => b.classList.toggle('on', b.dataset.r === inp.value));
+    const t = f.querySelector('[name=resultText]'); t.hidden = inp.value !== 'other';
+    if (inp.value === 'other') t.focus();
   },
   vDay: el => { S.vDate = addDays(vSel(), +el.dataset.d); render(); },
   vToday: () => { S.vDate = ''; render(); },
