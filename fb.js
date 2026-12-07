@@ -76,7 +76,7 @@ if (configured) {
     watchWork: (cb, onErr) => F.onSnapshot(F.doc(db, 'config', 'work'), s => cb(s.exists() ? s.data() : {}), onErr),
     saveWork: data => F.setDoc(F.doc(db, 'config', 'work'), data),
     watchDays: (uid, cb, onErr) =>
-      F.onSnapshot(F.query(col(uid, 'days'), F.orderBy('date', 'desc'), F.limit(150)), s => cb(s.docs.map(plain)), onErr),
+      F.onSnapshot(F.query(col(uid, 'days'), F.orderBy('date', 'desc'), F.limit(400)), s => cb(s.docs.map(plain)), onErr),
     saveDay: (uid, date, data) => F.setDoc(F.doc(col(uid, 'days'), date), { ...data, date }),
     removeDay: (uid, date) => F.deleteDoc(F.doc(col(uid, 'days'), date)),
 

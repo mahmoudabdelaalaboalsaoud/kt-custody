@@ -1,7 +1,7 @@
 // عهدة كيم تيك — الإصدار 2
 import { configured, api } from './fb.js';
 
-const APP_V = '2.8.2';
+const APP_V = '2.9.0';
 const ADMIN_EMAILS = ['mahmoudabdelaalaboalsaoud@gmail.com']; // للعرض فقط — الحماية الفعلية في firestore.rules
 
 /* ============ أدوات صغيرة ============ */
@@ -329,13 +329,14 @@ function settleView() {
 const WORK_DEF = { days: [6, 0, 1, 2, 3, 4], from: '09:00', to: '16:00', holidays: [] };   // السبت → الخميس، 9 ص – 4 م
 const DAY_AR = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
 const DAY_ORDER = [6, 0, 1, 2, 3, 4, 5];
-const DAYKIND = { work: 'يوم عمل', off: 'إجازة أسبوعية', holiday: 'إجازة رسمية', sick: 'مرضي', leave: 'إجازة اعتيادية' };
+const DAYKIND = { work: 'يوم عمل', off: 'إجازة أسبوعية', holiday: 'إجازة رسمية', sick: 'مرضي', leave: 'إجازة اعتيادية', errand: 'مشوار / مأمورية', travel: 'سفر' };
+const DAYMARK = ['sick', 'leave', 'errand', 'travel'];   // الأنواع اللي الموظف/الأدمن بيعلّمها يدوي
 const workCfg = () => ({ ...WORK_DEF, ...(S.work || {}), days: Array.isArray(S.work?.days) ? S.work.days : WORK_DEF.days, holidays: Array.isArray(S.work?.holidays) ? S.work.holidays : [] });
 const marksOf = list => Object.fromEntries((list || []).map(d => [d.date, d]));
 const wdayOf = date => { const [y, m, d] = date.split('-').map(Number); return new Date(y, m - 1, d).getDay(); };
 function dayKindOf(date, marks, w) {
   const m = marks[date];
-  if (m && (m.type === 'sick' || m.type === 'leave')) return m.type;
+  if (m && DAYMARK.includes(m.type)) return m.type;
   if (w.holidays.some(h => h.date === date)) return 'holiday';
   return w.days.includes(wdayOf(date)) ? 'work' : 'off';
 }
@@ -346,49 +347,89 @@ const offTag = date => { const k = dayKindOf(date, marksOf(S.days), workCfg()); 
 
 function dayCardHtml() {
   const w = workCfg(), t = today(), k = dayKindOf(t, marksOf(S.days), w);
-  const extra = k === 'holiday' ? holidayName(t, w) : k === 'sick' || k === 'leave' ? (marksOf(S.days)[t]?.note || '') : '';
+  const marked = DAYMARK.includes(k);
+  const extra = k === 'holiday' ? holidayName(t, w) : marked ? (marksOf(S.days)[t]?.note || '') : '';
   const sub = k === 'work' ? `ساعات العمل ${hh(w.from)} – ${hh(w.to)}` : extra || 'مفيش شغل النهاردة';
   return `<div class="daycard k-${k}"><span class="dot"></span>
     <span class="mid"><b>النهاردة ${DAY_AR[wdayOf(t)]} — ${DAYKIND[k]}</b><small>${esc(sub)}</small></span>
-    <button class="link" data-act="dayOpen">${k === 'sick' || k === 'leave' ? 'تعديل' : 'علّم يوم'}</button></div>`;
+    <span class="dact"><button class="link" data-act="dayOpen">${marked ? 'تعديل' : 'علّم يوم'}</button>
+    <button class="link" data-act="dayCal">التقويم</button></span></div>`;
 }
 
-function openDaySheet(uid, date) {
-  const own = uid === S.user.uid;
-  S.dayT = { uid, type: 'sick' };
-  const list = (own ? S.days : (adminUser(uid)?.days || [])).slice(0, 8);
-  const d0 = date || today();
+/* تقويم الشهر: دوس على أي يوم (قديم أو جاي) علشان تعدّل علامته */
+function dayMarksOf(uid) { return uid === S.user.uid ? S.days : (adminUser(uid)?.days || []); }
+function openDayCal(uid, ym) {
+  ym = ym || ymNow();
+  const own = uid === S.user.uid, w = workCfg(), marks = marksOf(dayMarksOf(uid)), t = today();
+  S.dayT = { uid, type: 'sick', ym };
+  const first = `${ym}-01`, end = ymEnd(ym), lead = DAY_ORDER.indexOf(wdayOf(first));
+  const cells = Array(lead).fill('<span class="cal-e"></span>');
+  const cnt = {};
+  for (let d = first; d <= end; d = addDays(d, 1)) {
+    const k = dayKindOf(d, marks, w);
+    if (DAYMARK.includes(k)) cnt[k] = (cnt[k] || 0) + 1;
+    cells.push(`<button type="button" class="cal-d k-${k} ${d === t ? 'today' : ''}" data-act="dayPick" data-d="${d}" aria-label="${dmy(d)} ${DAYKIND[k]}"><b>${+d.slice(8)}</b>${marks[d]?.note ? '<i></i>' : ''}</button>`);
+  }
+  const sum = DAYMARK.filter(k => cnt[k]).map(k => `${cnt[k]} ${DAYKIND[k]}`).join(' · ');
   showSheet(`
-  <div class="sheet-h"><b>تعليم يوم${own ? '' : ' — ' + esc(adminName(adminUser(uid) || {}))}</b><button class="icon-btn" data-act="closeSheet" aria-label="إغلاق">${ic('x')}</button></div>
+  <div class="sheet-h"><b>تقويم الأيام${own ? '' : ' — ' + esc(adminName(adminUser(uid) || {}))}</b><button class="icon-btn" data-act="closeSheet" aria-label="إغلاق">${ic('x')}</button></div>
+  <div class="datebar"><button class="icon-btn" data-act="calMonth" data-d="-1" aria-label="الشهر اللي قبله">${ic('chev', 20)}</button>
+    <b>${ymLabel(ym)}</b>
+    <button class="icon-btn flip" data-act="calMonth" data-d="1" aria-label="الشهر اللي بعده">${ic('chev', 20)}</button></div>
+  <div class="cal">${DAY_ORDER.map(d => `<span class="cal-h">${DAY_AR[d].replace('ال', '')}</span>`).join('')}${cells.join('')}</div>
+  <div class="cal-leg">${['work', 'off', 'holiday', 'sick', 'leave', 'errand', 'travel'].map(k => `<span><i class="k-${k}"></i>${DAYKIND[k]}</span>`).join('')}</div>
+  <p class="hint">${sum ? esc(sum) + ' — ' : ''}دوس على أي يوم تعدّل علامته (مرضي / إجازة / مشوار / سفر).</p>
+  <div class="sheet-actions"><button class="btn block" type="button" data-act="dayRange">تعليم أكتر من يوم</button></div>`);
+}
+
+// date = يوم محدد للتعديل (بيتعبّى بعلامته الحالية)، fromCal = فتحناه من التقويم فنرجع له بعد الحفظ
+function openDaySheet(uid, date, fromCal) {
+  const own = uid === S.user.uid;
+  const all = dayMarksOf(uid), list = all.slice(0, 8);
+  const d0 = date || today(), cur = all.find(m => m.date === d0);
+  const type0 = cur && DAYMARK.includes(cur.type) ? cur.type : 'sick';
+  S.dayT = { uid, type: type0, ym: d0.slice(0, 7), fromCal: !!fromCal };
+  showSheet(`
+  <div class="sheet-h"><b>${cur ? 'تعديل يوم' : 'تعليم يوم'}${own ? '' : ' — ' + esc(adminName(adminUser(uid) || {}))}</b><button class="icon-btn" data-act="closeSheet" aria-label="إغلاق">${ic('x')}</button></div>
   <form id="dayForm" autocomplete="off" novalidate>
-    <div class="reschips">${[['sick', 'مرضي'], ['leave', 'إجازة اعتيادية'], ['work', 'يوم عمل عادي']].map(([k, l]) =>
-      `<button type="button" class="chip ${k === 'sick' ? 'on' : ''}" data-act="dayType" data-k="${k}">${l}</button>`).join('')}</div>
-    <input type="hidden" name="dtype" value="sick">
+    <div class="reschips">${[...DAYMARK.map(k => [k, DAYKIND[k]]), ['work', 'يوم عادي (شيل العلامة)']].map(([k, l]) =>
+      `<button type="button" class="chip ${k === type0 ? 'on' : ''}" data-act="dayType" data-k="${k}">${l}</button>`).join('')}</div>
+    <input type="hidden" name="dtype" value="${type0}">
     <div class="pair">
       <label class="fld"><span>من تاريخ</span><input class="inp" type="date" name="d1" value="${esc(d0)}"></label>
       <label class="fld"><span>إلى (لو أكتر من يوم)</span><input class="inp" type="date" name="d2" value=""></label>
     </div>
-    <label class="fld"><span>ملاحظة (اختياري)</span><input class="inp" name="dnote" placeholder="مثلاً: تقرير طبي"></label>
-    <p class="hint">«يوم عمل عادي» بيشيل علامة المرضي أو الإجازة من الأيام المختارة. الإجازات الرسمية والجمعة بتتحسب تلقائي.</p>
+    <label class="fld"><span>ملاحظة (اختياري)</span><input class="inp" name="dnote" value="${esc(cur?.note || '')}" placeholder="مثلاً: مشوار بنك / سفر للقاهرة / تقرير طبي"></label>
+    <p class="hint">تقدر تعلّم أي يوم قديم. «يوم عادي» بيشيل العلامة. الإجازات الرسمية والجمعة بتتحسب تلقائي.</p>
     ${list.length ? `<div class="sec"><span>آخر الأيام المعلّمة</span></div><div class="list">${list.map(m => `
       <div class="row"><span class="mid"><b>${dmy(m.date)} · ${DAY_AR[wdayOf(m.date)]}</b><small>${esc(DAYKIND[m.type] || m.type)}${m.note ? ' — ' + esc(m.note) : ''}</small></span>
+        <button type="button" class="link" data-act="dayEdit" data-d="${esc(m.date)}">تعديل</button>
         <button type="button" class="link" data-act="dayDel" data-d="${esc(m.date)}">مسح</button></div>`).join('')}</div>` : ''}
     <div class="sheet-actions"><button class="btn pri block" type="submit">حفظ</button></div>
   </form>`);
 }
 function afterDayChange(uid) { if (uid !== S.user.uid) loadAdmin(); }
+// تحديث فوري على الشاشة (قبل ما السيرفر يرد) — مهم للأوفلاين وعند الأدمن
+function applyDayLocal(uid, dates, mark) {
+  const set = new Set(dates), keep = x => !set.has(x.date);
+  const upd = list => [...(list || []).filter(keep), ...(mark ? dates.map(d => ({ ...mark, date: d })) : [])].sort((a, b) => (a.date < b.date ? 1 : -1));
+  if (uid === S.user.uid) S.days = upd(S.days);
+  else { const u = adminUser(uid); if (u) u.days = upd(u.days); }
+}
 function saveDayForm() {
   const f = $('#dayForm'), g = n => (f.querySelector(`[name=${n}]`)?.value || '').trim();
-  const { uid } = S.dayT, type = g('dtype'), d1 = g('d1'), d2 = g('d2') || d1;
+  const { uid, fromCal, ym } = S.dayT, type = g('dtype'), d1 = g('d1'), d2 = g('d2') || d1;
   if (!d1) return toast('اختار التاريخ');
   if (d2 < d1) return toast('تاريخ النهاية قبل البداية');
   const dates = []; for (let d = d1; d <= d2 && dates.length < 62; d = addDays(d, 1)) dates.push(d);
   if (dates.length >= 62 && d2 > dates[61]) return toast('أقصى مدة 62 يوم في المرة');
-  const note = g('dnote'), by = S.user.email || '';
-  Promise.all(dates.map(d => type === 'work' ? api.removeDay(uid, d) : api.saveDay(uid, d, { type, note, by, ts: Date.now() })))
+  const note = g('dnote'), by = S.user.email || '', mark = type === 'work' ? null : { type, note, by, ts: Date.now() };
+  applyDayLocal(uid, dates, mark);
+  Promise.all(dates.map(d => mark ? api.saveDay(uid, d, mark) : api.removeDay(uid, d)))
     .then(() => afterDayChange(uid)).catch(e => toast('تعذر الحفظ: ' + (e.code || e.message)));
-  requestClose();
-  toast(type === 'work' ? 'اتشالت العلامة ✓' : `اتعلّم ${dates.length > 1 ? dates.length + ' أيام' : 'اليوم'} ✓`);
+  toast(!mark ? 'اتشالت العلامة ✓' : `اتعلّم ${dates.length > 1 ? dates.length + ' أيام' : 'اليوم'} ✓`);
+  if (fromCal) openDayCal(uid, d1.slice(0, 7)); else requestClose();
+  render();
 }
 
 /* إعدادات العمل (الأدمن) */
@@ -829,7 +870,7 @@ function adminDetail(r) {
     <button class="btn" data-act="admCsv" ${u.entries?.length ? '' : 'disabled'}>${ic('download', 22)}<span>Excel</span></button>
     <button class="btn" data-act="admVReport" ${u.visits?.length ? '' : 'disabled'}>${ic('pin', 22)}<span>تقرير الزيارات</span></button>
   </div>
-  <div class="sec"><span>المرضي والإجازات</span><button class="link" data-act="admDayAdd">+ تعليم يوم</button></div>
+  <div class="sec"><span>الأيام (مرضي / إجازات / مشاوير / سفر)</span><button class="link" data-act="admDayAdd">التقويم / تعليم يوم</button></div>
   ${(u.days || []).length ? `<div class="list">${u.days.slice(0, 10).map(m => `
     <div class="row"><span class="mid"><b>${dmy(m.date)} · ${DAY_AR[wdayOf(m.date)]}</b><small>${esc(DAYKIND[m.type] || m.type)}${m.note ? ' — ' + esc(m.note) : ''}</small></span>
       <button class="link" data-act="admDayDel" data-d="${esc(m.date)}">مسح</button></div>`).join('')}</div>` : '<div class="empty">مفيش أيام معلّمة</div>'}
@@ -882,7 +923,7 @@ function repCalc() {
       const vs = (u.mVisits || []).filter(v => (v.date || '').startsWith(m));
       // أيام العمل الفعلية (لحد النهاردة) والمرضي والإجازات والأيام اللي مفيهاش أي نشاط
       const active = new Set([...es.filter(e => e.type !== 'custody').map(e => e.date), ...vs.map(v => v.date)]);
-      const cnt = { work: 0, off: 0, holiday: 0, sick: 0, leave: 0 }; let idle = 0;
+      const cnt = { work: 0, off: 0, holiday: 0, sick: 0, leave: 0, errand: 0, travel: 0 }; let idle = 0;
       for (let d = `${m}-01`; d <= ymEnd(m) && d <= t0; d = addDays(d, 1)) {
         const k = dayKindOf(d, marks, w); cnt[k]++;
         if (k === 'work' && !active.has(d)) idle++;
@@ -930,7 +971,7 @@ function reportsView() {
   ${rows.length ? `<div class="list">${rows.map(r => `
     <div class="row"><span class="av">${esc(initials(r.name))}</span>
       <span class="mid"><b>${esc(r.name)}</b><small>${r.cur.st.nt + r.cur.st.nm + r.cur.st.no} مصروف · ${r.cur.nv} زيارة${r.cur.won ? ' · ' + r.cur.won + ' صفقة' : ''}</small>
-        <small>${r.cur.work} يوم عمل${r.cur.sick ? ' · ' + r.cur.sick + ' مرضي' : ''}${r.cur.leave ? ' · ' + r.cur.leave + ' إجازة' : ''}${r.cur.idle ? ' · ' + r.cur.idle + ' بدون نشاط' : ''}</small></span>
+        <small>${r.cur.work} يوم عمل${r.cur.sick ? ' · ' + r.cur.sick + ' مرضي' : ''}${r.cur.leave ? ' · ' + r.cur.leave + ' إجازة' : ''}${r.cur.errand ? ' · ' + r.cur.errand + ' مشوار' : ''}${r.cur.travel ? ' · ' + r.cur.travel + ' سفر' : ''}${r.cur.idle ? ' · ' + r.cur.idle + ' بدون نشاط' : ''}</small></span>
       <span class="amt">${N(r.cur.st.spent)}</span></div>`).join('')}</div>`
     : '<div class="empty">مفيش نشاط في الفترة دي</div>'}`;
 }
@@ -964,14 +1005,14 @@ async function repExport() {
   toast('جارٍ تجهيز ملف Excel…');
   try {
     const { months, rows } = repCalc(), ym = R.ym;
-    const sum = [['الموظف', 'مشاوير', 'مواصلات', 'إفطار', 'مصروفات أخرى', 'إجمالي المصروفات', 'زيارات', 'صفقات تمت', 'أيام العمل', 'إجازات رسمية', 'مرضي', 'إجازة اعتيادية', 'أيام بدون نشاط']];
+    const sum = [['الموظف', 'مشاوير', 'مواصلات', 'إفطار', 'مصروفات أخرى', 'إجمالي المصروفات', 'زيارات', 'صفقات تمت', 'أيام العمل', 'إجازات رسمية', 'مرضي', 'إجازة اعتيادية', 'مشاوير/مأموريات', 'سفر', 'أيام بدون نشاط']];
     const six = [['الموظف', ...months.map(ymLabel)]];
     const mov = [['الموظف', 'التاريخ', 'النوع', 'من', 'إلى', 'البند', 'المبلغ', 'ملاحظات']];
     const vis = [['الموظف', 'التاريخ', 'الوقت', 'العميل', 'المكان', 'الشخص', 'المهمات', 'النتيجة', 'ملاحظات', 'اتعلمت', 'الخطوة الجاية', 'الموقع']];
-    const T = Array(13).fill(0);
+    const T = Array(15).fill(0);
     for (const r of rows) {
       const c = r.cur.st;
-      const line = [c.nt, c.trip, c.meal, c.other, c.spent, r.cur.nv, r.cur.won, r.cur.work, r.cur.holiday, r.cur.sick, r.cur.leave, r.cur.idle];
+      const line = [c.nt, c.trip, c.meal, c.other, c.spent, r.cur.nv, r.cur.won, r.cur.work, r.cur.holiday, r.cur.sick, r.cur.leave, r.cur.errand, r.cur.travel, r.cur.idle];
       line.forEach((v, i) => { T[i + 1] += v; });
       sum.push([r.name, ...line]);
       six.push([r.name, ...r.per.map(p => p.st.spent)]);
@@ -982,7 +1023,7 @@ async function repExport() {
     sum.push(['الإجمالي', ...T.slice(1).map(round2)]);
     six.push(['الإجمالي', ...months.map((_, i) => round2(rows.reduce((s, r) => s + r.per[i].st.spent, 0)))]);
     await xlsxDownload(`taqrir-shahri-${ym}.xlsx`, [
-      ['ملخص ' + ymLabel(ym), sum, [22, 10, 12, 12, 14, 16, 10, 10, 12, 12, 10, 14, 14]],
+      ['ملخص ' + ymLabel(ym), sum, [22, 10, 12, 12, 14, 16, 10, 10, 12, 12, 10, 14, 16, 10, 14]],
       ['آخر 6 شهور', six, [22, ...months.map(() => 14)]],
       ['حركات الشهر', mov, [20, 12, 12, 16, 16, 16, 10, 30]],
       ['الزيارات', vis, [20, 12, 8, 20, 20, 18, 16, 14, 30, 24, 40]]
@@ -1558,14 +1599,17 @@ const ACTIONS = {
     $$('.reschips .chip', f).forEach(b => b.classList.toggle('on', b === el));
   },
   dayDel: el => {
-    const { uid } = S.dayT, d = el.dataset.d;
+    const { uid, fromCal } = S.dayT, d = el.dataset.d;
     api.removeDay(uid, d).then(() => afterDayChange(uid)).catch(e => toast('تعذر المسح: ' + (e.code || e.message)));
-    const u = uid === S.user.uid ? null : adminUser(uid);
-    if (u) u.days = (u.days || []).filter(x => x.date !== d);
-    else S.days = S.days.filter(x => x.date !== d);
-    openDaySheet(uid); toast('اتمسح ✓');
+    applyDayLocal(uid, [d], null);
+    openDaySheet(uid, null, fromCal); toast('اتمسح ✓'); render();
   },
-  admDayAdd: () => { const u = adminUser(S.adminSel); if (u) openDaySheet(u.id); },
+  dayEdit: el => openDaySheet(S.dayT.uid, el.dataset.d, S.dayT.fromCal),
+  dayCal: () => openDayCal(S.user.uid),
+  dayPick: el => openDaySheet(S.dayT.uid, el.dataset.d, true),
+  dayRange: () => openDaySheet(S.dayT.uid, null, true),
+  calMonth: el => openDayCal(S.dayT.uid, ymAdd(S.dayT.ym, +el.dataset.d)),
+  admDayAdd: () => { const u = adminUser(S.adminSel); if (u) openDayCal(u.id); },
   admDayDel: el => {
     const u = adminUser(S.adminSel); if (!u) return;
     api.removeDay(u.id, el.dataset.d).catch(e => toast('تعذر المسح: ' + (e.code || e.message)));
@@ -1740,6 +1784,14 @@ document.addEventListener('change', ev => {
   else if (ev.target.id === 'vDate') { S.vDate = ev.target.value || ''; render(); }
   else if (ev.target.id === 'restoreFile') { const f = ev.target.files[0]; ev.target.value = ''; if (f) restoreFile(f); }
   else if (ev.target.name === 'client' && ev.target.closest('#visitForm')) fillFromClient(ev.target.value.trim());
+  else if (ev.target.name === 'd1' && ev.target.closest('#dayForm') && S.dayT) {
+    // اختيار تاريخ عليه علامة قديمة → نعبّي نوعها وملاحظتها للتعديل
+    const f = ev.target.closest('#dayForm'), m = dayMarksOf(S.dayT.uid).find(x => x.date === ev.target.value);
+    if (m && DAYMARK.includes(m.type)) {
+      f.querySelector('[name=dtype]').value = m.type; f.querySelector('[name=dnote]').value = m.note || '';
+      $$('.reschips .chip', f).forEach(b => b.classList.toggle('on', b.dataset.k === m.type));
+    }
+  }
 });
 
 /* ============ الدخول ============ */
