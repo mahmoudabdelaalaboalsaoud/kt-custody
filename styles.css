@@ -321,6 +321,10 @@ textarea.inp{min-height:66px;resize:none}
 .daycard.k-errand .dot,.daycard.k-travel .dot{background:#8b5cf6}
 .daycard .dact{flex:none;display:flex;flex-direction:column;align-items:flex-end;gap:2px}
 .daycard .mid b{white-space:normal}
+/* التصفية لحد مصروف */
+.cutsel{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:8px;padding:8px 10px;border-radius:10px;background:color-mix(in srgb,var(--pri) 12%,var(--card));font-size:13px}
+.cutsel b{font-weight:700}
+.row.sel{outline:2px solid var(--pri);outline-offset:-2px}
 /* تقويم الأيام */
 .cal{display:grid;grid-template-columns:repeat(7,1fr);gap:5px;margin:10px 0 8px}
 .cal-h{text-align:center;font-size:11.5px;font-weight:700;color:var(--mut);padding:2px 0}

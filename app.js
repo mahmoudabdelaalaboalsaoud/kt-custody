@@ -1,7 +1,7 @@
 // عهدة كيم تيك — الإصدار 2
 import { configured, api } from './fb.js';
 
-const APP_V = '2.10.0';
+const APP_V = '2.11.0';
 const ADMIN_EMAILS = ['mahmoudabdelaalaboalsaoud@gmail.com']; // للعرض فقط — الحماية الفعلية في firestore.rules
 
 /* ============ أدوات صغيرة ============ */
@@ -84,7 +84,7 @@ const DEF = { company: 'شركة كيم تيك', employee: '', mealPrice: 25, ca
 const S = {
   authReady: false, user: null, screen: '',
   entries: [], settings: {}, settlements: [],
-  tab: 'home', filter: 'all', endDate: '',
+  tab: 'home', filter: 'all', endDate: '', upTo: '',
   online: navigator.onLine,
   sync: { e: false, s: false, c: false, v: false }, lastSync: 0,
   visits: [], vDate: '', vRange: 'day', editVisit: null, vGeo: null,
@@ -112,7 +112,13 @@ function summarize(items, opening) {
   r.closing = round2(r.opening + r.received - r.spent);
   return r;
 }
-const periodItems = end => S.entries.filter(e => e.date <= end).sort(byAsc);
+// الحركات المتصفّاة: لحد تاريخ، ولو اتحدد «لحد مصروف معين» (upTo) بنقطع عند الحركة دي بالترتيب (يوم + وقت التسجيل)
+function cutItems(entries, end, upTo) {
+  const all = entries.filter(e => e.date <= end).sort(byAsc);
+  const i = upTo ? all.findIndex(e => e.id === upTo) : -1;
+  return i < 0 ? all : all.slice(0, i + 1);
+}
+const periodItems = end => cutItems(S.entries, end, S.upTo);
 const toItem = e => ({ date: e.date, type: e.type, from: e.from || (e.fromGeo ? 'موقع محدد' : ''), to: e.to || (e.toGeo ? 'موقع محدد' : ''), title: e.title || '', note: e.note || '', amount: e.amount });
 const ptName = (n, g) => n || (g ? 'موقع محدد' : '؟');
 const descText = e => e.type === 'trip' ? `${ptName(e.from, e.fromGeo)} ← ${ptName(e.to, e.toGeo)}`
@@ -120,12 +126,12 @@ const descText = e => e.type === 'trip' ? `${ptName(e.from, e.fromGeo)} ← ${pt
 const descHtml = e => e.type === 'trip'
   ? `<bdi>${esc(ptName(e.from, e.fromGeo))}</bdi> ← <bdi>${esc(ptName(e.to, e.toGeo))}</bdi>` : esc(descText(e));
 
-function buildDraft(entries, c, end) {
-  const items = entries.filter(e => e.date <= end).sort(byAsc);
+function buildDraft(entries, c, end, upTo) {
+  const items = cutItems(entries, end, upTo);
   return { number: null, createdAt: Date.now(), company: c.company, employee: c.employee,
     start: items[0]?.date || end, end, ...summarize(items, c.carry), items: items.map(toItem) };
 }
-const draftData = () => buildDraft(S.entries, cfg(), S.endDate || today());
+const draftData = () => buildDraft(S.entries, cfg(), S.endDate || today(), S.upTo);
 
 /* ============ المزامنة ============ */
 const syncState = () => !S.online ? 'off' : (S.sync.e || S.sync.s || S.sync.c || S.sync.v) ? 'wait' : 'ok';
@@ -292,11 +298,14 @@ const stPill = s => s.status === 'approved' ? '<span class="pill ok">معتمد<
 function settleView() {
   const c = cfg(), end = S.endDate || today(), items = periodItems(end), st = summarize(items, c.carry);
   const later = S.entries.length - items.length, has = items.length > 0, neg = st.closing < 0;
+  const cutE = S.upTo ? S.entries.find(e => e.id === S.upTo) : null;
   return `
   <div class="card">
     <h3>الفترة الحالية</h3>
     <label class="fld" style="margin-top:6px"><span>تصفية الحركات لحد تاريخ</span>
       <input class="inp" type="date" id="endDate" value="${end}"></label>
+    ${cutE ? `<div class="cutsel"><span>التصفية لحد: <b>${descHtml(cutE)}</b> · ${dm(cutE.date)}</span><button class="link" data-act="clearCut">إلغاء</button></div>` : ''}
+    <button class="btn block" style="margin-top:8px" data-act="cutOpen">${ic('route', 20)} ${cutE ? 'غيّر المصروف' : 'أو صفّي لحد مصروف معين'}</button>
     <div style="margin-top:10px">
       <div class="line"><span>رصيد سابق</span>${N(st.opening)}</div>
       <div class="line"><span>عهدة مستلمة</span>${N(st.received)}</div>
@@ -306,7 +315,7 @@ function settleView() {
       <div class="line tot"><span>إجمالي المصروفات</span>${N(st.spent)}</div>
       <div class="line fin ${neg ? 'neg' : ''}"><span>${neg ? 'مستحق لك' : 'المتبقي معاك'}</span><span>${N(Math.abs(st.closing))} ج</span></div>
     </div>
-    ${later > 0 ? `<p class="hint">فيه ${later} حركة بتاريخ بعد ${dmy(end)} هتفضل مفتوحة للفترة الجاية.</p>` : ''}
+    ${later > 0 ? `<p class="hint">${cutE ? `فيه ${later} حركة بعد المصروف ده` : `فيه ${later} حركة بتاريخ بعد ${dmy(end)}`} هتفضل مفتوحة للفترة الجاية.</p>` : ''}
   </div>
   <div class="btns">
     <button class="btn" data-act="preview" ${has ? '' : 'disabled'}>${ic('printer', 22)}<span>كشف / PDF</span></button>
@@ -1489,6 +1498,26 @@ function saveSettings() {
 }
 
 /* ============ التصفية ============ */
+// اختيار آخر حركة تدخل في التصفية (كل اللي قبلها وهي نفسها بتتصفى)، ومعاها المتبقي بعد كل حركة
+function openCutSheet() {
+  const c = cfg();
+  let bal = Number(c.carry) || 0;
+  const rows = [...S.entries].sort(byAsc).map(e => {
+    const a = Number(e.amount) || 0; bal = round2(bal + (e.type === 'custody' ? a : -a)); return { e, bal };
+  }).reverse();
+  showSheet(`
+  <div class="sheet-h"><b>صفّي لحد مصروف معين</b><button class="icon-btn" data-act="closeSheet" aria-label="إغلاق">${ic('x')}</button></div>
+  <p class="hint">اختار آخر حركة تدخل في التصفية: هي وكل اللي قبلها بيتصفوا، واللي بعدها يفضل مفتوح للفترة الجاية.</p>
+  ${rows.length ? `<div class="list">${rows.map(({ e, bal }) => {
+    const t = TYPES[e.type] || TYPES.other, inc = e.type === 'custody';
+    return `<button class="row ${S.upTo === e.id ? 'sel' : ''}" data-act="pickCut" data-id="${esc(e.id)}">
+      <span class="ico t-${e.type}">${ic(t.icon, 20)}</span>
+      <span class="mid"><b>${descHtml(e)}</b><small>${dm(e.date)} · المتبقي بعدها ${N(bal)}</small></span>
+      <span class="amt ${inc ? 'in' : ''}">${N(e.amount, inc ? '+' : '')}</span></button>`;
+  }).join('')}</div>` : `<div class="empty"><div>مفيش حركات مفتوحة</div></div>`}
+  ${S.upTo ? `<div class="sheet-actions"><button class="btn block" data-act="clearCut">تصفية كل الحركات</button></div>` : ''}`);
+}
+
 function openSettleConfirm() {
   const c = cfg(), end = S.endDate || today(), items = periodItems(end);
   if (!items.length) return toast('مفيش حركات للتصفية');
@@ -1497,6 +1526,7 @@ function openSettleConfirm() {
   <div class="sheet-h"><b>تأكيد التصفية</b><button class="icon-btn" data-act="closeSheet" aria-label="إغلاق">${ic('x')}</button></div>
   <div class="line"><span>عدد الحركات</span><b>${items.length}</b></div>
   <div class="line"><span>الفترة</span><span>${dmy(items[0].date)} – ${dmy(end)}</span></div>
+  ${S.upTo && items.length ? `<div class="line"><span>لحد</span><span>${descHtml(items[items.length - 1])}</span></div>` : ''}
   <div class="line"><span>إجمالي المصروفات</span><b>${N(st.spent)} ج</b></div>
   <div class="line fin ${st.closing < 0 ? 'neg' : ''}"><span>${st.closing < 0 ? 'مستحق لك' : 'المتبقي معاك'}</span><span>${N(Math.abs(st.closing))} ج</span></div>
   ${items.some(tripOpen) ? `<div class="notice">${ic('route', 18)}<span>${items.filter(tripOpen).length} مشوار نهايته ناقصة — هتظهر «؟» في الكشف. كمّلهم الأول لو تحب.</span></div>` : ''}
@@ -1714,6 +1744,12 @@ const ACTIONS = {
     showStatement(visitsReport(u.visits || [], { company: cfgOf(u.settings).company, employee: adminName(u), a: addDays(today(), -6), b: today() }));
   },
   settle: () => openSettleConfirm(),
+  cutOpen: () => openCutSheet(),
+  pickCut: el => {
+    const e = S.entries.find(x => x.id === el.dataset.id); if (!e) return;
+    S.upTo = e.id; S.endDate = e.date; requestClose(); render();
+  },
+  clearCut: () => { S.upTo = ''; S.endDate = ''; requestClose(); render(); },
   confirmSettle: () => {
     if (S.settling) return;
     const c = cfg(), end = S.endDate || today(), items = periodItems(end);
@@ -1724,7 +1760,7 @@ const ACTIONS = {
       start: items[0].date, end, ...st, items: items.map(toItem) };
     api.closePeriod(S.user.uid, settlement, items.map(e => e.id), { counter: number, carry: st.closing })
       .catch(e => toast('تعذر الإقفال: ' + (e.code || e.message)));
-    S.endDate = ''; S.tab = 'settle';
+    S.endDate = ''; S.upTo = ''; S.tab = 'settle';
     $('#sheetRoot').innerHTML = '';
     showStatement(settlement);
     render();
@@ -1806,7 +1842,7 @@ document.addEventListener('keydown', ev => {
   if (a && ACTIONS[a]) { ev.preventDefault(); ACTIONS[a](ev.target, ev); }
 });
 document.addEventListener('change', ev => {
-  if (ev.target.id === 'endDate') { S.endDate = ev.target.value || ''; render(); }
+  if (ev.target.id === 'endDate') { S.endDate = ev.target.value || ''; S.upTo = ''; render(); }
   else if (ev.target.id === 'vDate') { S.vDate = ev.target.value || ''; render(); }
   else if (ev.target.id === 'restoreFile') { const f = ev.target.files[0]; ev.target.value = ''; if (f) restoreFile(f); }
   else if (ev.target.name === 'client' && ev.target.closest('#visitForm')) fillFromClient(ev.target.value.trim());
