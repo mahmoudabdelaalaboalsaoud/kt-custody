@@ -1,7 +1,7 @@
 // عهدة كيم تيك — الإصدار 2
 import { configured, api } from './fb.js';
 
-const APP_V = '2.11.0';
+const APP_V = '2.12.0';
 const ADMIN_EMAILS = ['mahmoudabdelaalaboalsaoud@gmail.com']; // للعرض فقط — الحماية الفعلية في firestore.rules
 
 /* ============ أدوات صغيرة ============ */
@@ -91,7 +91,8 @@ const S = {
   adminPage: 'home', rep: { state: 'idle', ym: '', users: [], at: 0, err: '' }, restore: null,
   err: '', editId: null, stmt: null, settling: false,
   isAdmin: false, adminSel: null, admin: { state: 'idle', users: [], at: 0, err: '' },
-  installEvt: null, profSynced: false, work: {}, days: [], dayT: null, wk: null
+  installEvt: null, profSynced: false, work: {}, days: [], dayT: null, wk: null,
+  vPage: 'list', plans: {}, problems: {}, planWeek: '', probF: 'open', vPlan: null, planEdit: null, probId: null
 };
 const cfgOf = s => ({ ...DEF, ...(s || {}) });
 const cfg = () => cfgOf(S.settings);
@@ -192,7 +193,7 @@ function mainView() {
   const c = cfg();
   const tabs = [['home', 'الرئيسية', 'home'], ['log', 'السجل', 'list'], ['visits', 'المهام', 'pin'], ['settle', 'التصفية', 'receipt']];
   if (S.isAdmin) tabs.push(['admin', 'الإدارة', 'shield']);
-  const body = S.tab === 'log' ? logView() : S.tab === 'visits' ? visitsView() : S.tab === 'settle' ? settleView()
+  const body = S.tab === 'log' ? logView() : S.tab === 'visits' ? tasksView() : S.tab === 'settle' ? settleView()
     : S.tab === 'admin' && S.isAdmin ? adminView() : homeView();
   return `
   <header class="top"><div class="wrap">
@@ -202,7 +203,7 @@ function mainView() {
     <button class="icon-btn" data-act="settings" aria-label="الإعدادات">${ic('sliders', 20)}</button>
   </div></header>
   <main class="content wrap">${S.err ? `<div class="notice bad">${esc(S.err)}</div>` : ''}${body}</main>
-  ${S.tab === 'log' || S.tab === 'visits' ? `<button class="fab" data-act="${S.tab === 'visits' ? 'vAdd' : 'add'}" data-type="trip" aria-label="إضافة">${ic('plus', 28)}</button>` : ''}
+  ${S.tab === 'log' || S.tab === 'visits' ? `<button class="fab" data-act="${S.tab === 'visits' ? ({ plan: 'pAddFab', prob: 'pbAdd' }[S.vPage] || 'vAdd') : 'add'}" data-type="trip" aria-label="إضافة">${ic('plus', 28)}</button>` : ''}
   <nav class="tabs"><div class="wrap" style="--n:${tabs.length}">${tabs.map(([k, l, i]) =>
     `<button data-act="tab" data-tab="${k}" class="${S.tab === k ? 'on' : ''}"><span class="p">${ic(i, 22)}</span><span>${l}</span></button>`).join('')}</div></nav>`;
 }
@@ -248,6 +249,10 @@ function homeView() {
   ${installBanner()}
   ${dayCardHtml()}
   ${dueFollowups().length ? `<button class="notice" data-act="tab" data-tab="visits">${ic('pin', 18)}<span>عندك ${dueFollowups().length} متابعة مستحقة أو متأخرة</span></button>` : ''}
+  ${(() => { const n = planOf(weekStart(today())).items.filter(i => i.date === today() && !i.done && !i.r).length;
+    return n ? `<button class="notice" data-act="goPage" data-p="plan">${ic('list', 18)}<span>عندك ${n} بند في خطة النهاردة</span></button>` : ''; })()}
+  ${(() => { const n = probList().filter(probOverdue).length;
+    return n ? `<button class="notice bad" data-act="goPage" data-p="prob">${ic('shield', 18)}<span>${n} مشكلة عدّت الموعد المناسب للحل</span></button>` : ''; })()}
   ${S.entries.some(tripOpen) ? `<button class="notice" data-act="tab" data-tab="log">${ic('route', 18)}<span>عندك ${S.entries.filter(tripOpen).length} مشوار ناقص نقطة النهاية</span></button>` : ''}
   ${staleDays() >= 7 ? `<button class="notice" data-act="tab" data-tab="settle">${ic('receipt', 18)}<span>أقدم حركة مفتوحة من ${staleDays()} يوم — وقت التصفية</span></button>` : ''}
   ${!c.employee ? `<button class="notice" data-act="settings">${ic('user', 18)}<span>اكتب اسمك في الإعدادات علشان يظهر في كشف التصفية</span></button>` : ''}
@@ -610,6 +615,7 @@ function openVisitSheet(o = {}) {
   const v = o.id ? S.visits.find(x => x.id === o.id) : null;
   if (o.id && !v) return;
   S.editVisit = v ? v.id : null;
+  S.vPlan = !v && o.plan ? o.plan : null;   // لو فاتح من بند في الخطة، بنعلّمه «تم» بعد الحفظ
   S.vGeo = v?.geo || o.geo || null;
   S.vf = { depts: cloneDepts(vDepts(v || o)), tasks: vTasks(v || {}).map(t => ({ ...t })), people: vPeople(v || o).map(p => ({ ...p })) };
   const d = {
@@ -718,6 +724,8 @@ function saveVisit() {
   const id = editing || api.newVisitId(uid);
   api.saveVisit(uid, id, { ...d, done: old?.done || false, ts: old?.ts || Date.now() })
     .catch(e => toast('تعذر الحفظ: ' + (e.code || e.message)));
+  if (!editing) { if (S.vPlan) markPlanDone(S.vPlan, id); else autoMatchPlan(d, id); }
+  S.vPlan = null;
   requestClose();
   if (!editing && d.kind === 'visit') toast('اتسجلت الزيارة ✓', { label: 'سجّل مشوارها', fn: () => openEntrySheet({ type: 'trip', to: d.client, toGeo: d.geo, date: d.date }) }, 6500);
   else toast(editing ? 'اتحفظت ✓' : `اتسجلت المهمة (${KINDS[d.kind]}) ✓`);
@@ -898,6 +906,7 @@ function adminDetail(r) {
     <button class="btn" data-act="admCsv" ${u.entries?.length ? '' : 'disabled'}>${ic('download', 22)}<span>Excel</span></button>
     <button class="btn" data-act="admVReport" ${u.visits?.length ? '' : 'disabled'}>${ic('pin', 22)}<span>تقرير الزيارات</span></button>
   </div>
+  ${adminPlanProbHtml(u)}
   <div class="sec"><span>الأيام (مرضي / إجازات / مشاوير / سفر)</span><button class="link" data-act="admDayAdd">التقويم / تعليم يوم</button></div>
   ${(u.days || []).length ? `<div class="list">${u.days.slice(0, 10).map(m => `
     <div class="row"><span class="mid"><b>${dmy(m.date)} · ${DAY_AR[wdayOf(m.date)]}</b><small>${esc(DAYKIND[m.type] || m.type)}${m.note ? ' — ' + esc(m.note) : ''}</small></span>
@@ -1098,15 +1107,18 @@ async function restoreFile(file) {
     const bad = x => !x || !x.id || typeof x.id !== 'string';
     const entries = j.entries.filter(x => !bad(x) && !haveE.has(x.id));
     const visits = (j.visits || []).filter(x => !bad(x) && !haveV.has(x.id));
-    S.restore = { entries, visits };
+    const missing = (src, have) => Object.fromEntries(Object.entries(src && typeof src === 'object' ? src : {}).filter(([k]) => !(k in (have || {}))));
+    const plans = missing(j.plans, cur.plans), problems = missing(j.problems, cur.problems);
+    S.restore = { entries, visits, plans, problems };
     showSheet(`
     <div class="sheet-h"><b>استرجاع نسخة احتياطية</b><button class="icon-btn" data-act="closeSheet" aria-label="إغلاق">${ic('x')}</button></div>
     <div class="line"><span>تاريخ النسخة</span><span>${j.exportedAt ? dmyTs(j.exportedAt) : '—'}</span></div>
     <div class="line"><span>حركات ناقصة هتتضاف</span><b>${entries.length}</b></div>
     <div class="line"><span>زيارات ناقصة هتتضاف</span><b>${visits.length}</b></div>
+    <div class="line"><span>أسابيع خطة ومشاكل ناقصة</span><b>${Object.keys(plans).length + Object.keys(problems).length}</b></div>
     <p class="hint">بيتضاف بس اللي مش موجود عندك — مفيش حاجة موجودة بتتغيّر أو بتتمسح. الكشوف المعتمدة مش بترجع.</p>
     <div class="sheet-actions">
-      <button class="btn pri block" data-act="restoreGo" ${entries.length + visits.length ? '' : 'disabled'}>${ic('check', 20)} استرجاع</button>
+      <button class="btn pri block" data-act="restoreGo" ${entries.length + visits.length + Object.keys(plans).length + Object.keys(problems).length ? '' : 'disabled'}>${ic('check', 20)} استرجاع</button>
       <button class="btn block" data-act="closeSheet">إلغاء</button>
     </div>`);
   } catch (e) { toast(e instanceof SyntaxError ? 'الملف مش صالح' : (e.message || 'تعذر قراءة الملف'), null, 3500); }
@@ -1589,7 +1601,10 @@ const ACTIONS = {
     const r = S.restore; if (!r) return;
     if (!S.online) return toast('الاسترجاع محتاج إنترنت');
     S.restore = null; requestClose(); toast('جارٍ الاسترجاع…');
-    try { await api.restoreDocs(S.user.uid, r.entries, r.visits); toast(`اتسترجع ${r.entries.length + r.visits.length} عنصر ✓`, null, 3200); }
+    try {
+      await api.restoreDocs(S.user.uid, r.entries, r.visits, r.plans, r.problems);
+      toast(`اتسترجع ${r.entries.length + r.visits.length + Object.keys(r.plans || {}).length + Object.keys(r.problems || {}).length} عنصر ✓`, null, 3200);
+    }
     catch (e) { toast('تعذر الاسترجاع: ' + (e.code || e.message), null, 3500); }
   },
   del: el => {
@@ -1743,6 +1758,78 @@ const ACTIONS = {
     const u = adminUser(S.adminSel); if (!u) return;
     showStatement(visitsReport(u.visits || [], { company: cfgOf(u.settings).company, employee: adminName(u), a: addDays(today(), -6), b: today() }));
   },
+  /* --- الخطة الأسبوعية --- */
+  vPage: el => { S.vPage = el.dataset.p; render(); },
+  goPage: el => { S.tab = 'visits'; S.vPage = el.dataset.p; render(); window.scrollTo(0, 0); },
+  pWeek: el => { const n = weekStart(addDays(planKey(), 7 * +el.dataset.d)); S.planWeek = n === weekStart(today()) ? '' : n; render(); },
+  pThis: () => { S.planWeek = ''; render(); },
+  pAddFab: () => openPlanItemSheet(null),
+  pAdd: el => openPlanItemSheet(null, el.dataset.d),
+  pEdit: el => openPlanItemSheet(el.dataset.id),
+  pKind: el => {
+    const f = $('#planForm'); f.querySelector('[name=kind]').value = el.dataset.k;
+    $$('.kindchips .chip', f).forEach(b => b.classList.toggle('on', b.dataset.k === el.dataset.k));
+  },
+  pDel: () => {
+    const { wk, id } = S.planEdit || {}; if (!id) return;
+    const plan = planOf(wk); savePlan(wk, { ...plan, items: plan.items.filter(x => x.id !== id) });
+    requestClose(); toast('اتمسح ✓');
+  },
+  pDone: el => {
+    const wk = planKey(), plan = planOf(wk);
+    savePlan(wk, { ...plan, items: plan.items.map(x => (x.id === el.dataset.id ? { ...x, done: !x.done } : x)) });
+  },
+  pRec: el => {
+    const wk = planKey(), it = planOf(wk).items.find(x => x.id === el.dataset.id);
+    if (it) openVisitSheet({ client: it.client, kind: KINDS[it.kind] ? it.kind : 'visit', plan: { wk, id: it.id } });
+  },
+  pTemplate: () => {
+    const wk = planKey(), plan = planOf(wk), have = new Set(plan.items.map(i => `${i.date}|${i.text}`));
+    const add = [...planTemplate(wk).filter(i => !have.has(`${i.date}|${i.text}`)), ...planSugg(wk, plan).map(v => suggItem(v, wk))];
+    if (!add.length) return toast('كل بنود الخطة الجاهزة موجودة');
+    savePlan(wk, { ...plan, items: [...plan.items, ...add].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0)) });
+    toast(`اتضاف ${add.length} بند ✓`);
+  },
+  pCarry: () => {
+    const wk = planKey(), plan = planOf(wk), prev = planOf(addDays(wk, -7));
+    const have = new Set(plan.items.map(i => i.carried).filter(Boolean)), t = today();
+    const add = prev.items.filter(i => !i.done && i.client && !i.r && !have.has(i.id))
+      .map(i => ({ ...i, id: gid(), date: firstWorkDay(wk, t > wk ? t : wk), done: false, vid: '', carried: i.id }));
+    if (!add.length) return toast('مفيش بنود تترحّل');
+    savePlan(wk, { ...plan, items: [...plan.items, ...add] }); toast(`اترحّل ${add.length} بند ✓`);
+  },
+  pSugg: el => {
+    const wk = planKey(), plan = planOf(wk), v = S.visits.find(x => x.id === el.dataset.id);
+    if (v) savePlan(wk, { ...plan, items: [...plan.items, suggItem(v, wk)] });
+  },
+  pSuggAll: () => {
+    const wk = planKey(), plan = planOf(wk), add = planSugg(wk, plan).map(v => suggItem(v, wk));
+    if (add.length) { savePlan(wk, { ...plan, items: [...plan.items, ...add] }); toast(`اتضاف ${add.length} بند ✓`); }
+  },
+  pReport: () => shareText(weeklyReportText()),
+  /* --- المشاكل --- */
+  pbF: el => { S.probF = el.dataset.f; render(); },
+  pbAdd: () => openProbForm(null),
+  pbOpen: el => openProbSheet(el.dataset.id),
+  pbEdit: () => openProbForm(S.probId),
+  pbCat: el => {
+    const f = $('#probForm'); f.querySelector('[name=cat]').value = el.dataset.k;
+    $$('.kindchips .chip', f).forEach(b => b.classList.toggle('on', b.dataset.k === el.dataset.k));
+  },
+  pbStat: el => {
+    const p = S.problems?.[S.probId], s = el.dataset.s;
+    if (!p || p.status === s) return;
+    const note = { open: 'اتفتحت تاني', esc: 'اتصعّدت للإدارة', done: 'اتحلت' }[s];
+    saveProb({ ...p, status: s, solvedAt: s === 'done' ? today() : '', updates: [...(p.updates || []), { d: today(), t: note }] });
+    openProbSheet(p.id);
+  },
+  pbReport: () => { const p = S.problems?.[S.probId]; if (p) shareText(probText(p)); },
+  pbDel: () => {
+    const p = S.problems?.[S.probId]; if (!p || !confirm('تمسح المشكلة دي؟')) return;
+    const rest = { ...S.problems }; delete rest[p.id]; S.problems = rest;
+    api.mergeMeta(S.user.uid, 'problems', { [p.id]: api.delKey() }).catch(e => toast('تعذر المسح: ' + (e.code || e.message)));
+    requestClose(); renderSoon(); toast('اتمسحت ✓');
+  },
   settle: () => openSettleConfirm(),
   cutOpen: () => openCutSheet(),
   pickCut: el => {
@@ -1829,6 +1916,13 @@ document.addEventListener('submit', ev => {
   else if (id === 'settingsForm') saveSettings();
   else if (id === 'visitForm') saveVisit();
   else if (id === 'dayForm') saveDayForm();
+  else if (id === 'planForm') savePlanForm();
+  else if (id === 'probForm') saveProbForm();
+  else if (id === 'probUpdForm') {
+    const p = S.problems?.[S.probId], t = (ev.target.querySelector('[name=ut]')?.value || '').trim();
+    if (!p || !t) return;
+    saveProb({ ...p, updates: [...(p.updates || []), { d: today(), t }] }); openProbSheet(p.id); toast('اتضاف ✓');
+  }
   else if (id === 'workForm') saveWorkForm();
   else if (id === 'loginForm') doAuth('login');
 });
@@ -1843,6 +1937,7 @@ document.addEventListener('keydown', ev => {
 });
 document.addEventListener('change', ev => {
   if (ev.target.id === 'endDate') { S.endDate = ev.target.value || ''; S.upTo = ''; render(); }
+  else if (ev.target.id === 'planNotes') { const wk = planKey(), plan = planOf(wk); savePlan(wk, { ...plan, notes: ev.target.value.trim() }); }
   else if (ev.target.id === 'vDate') { S.vDate = ev.target.value || ''; render(); }
   else if (ev.target.id === 'restoreFile') { const f = ev.target.files[0]; ev.target.value = ''; if (f) restoreFile(f); }
   else if (ev.target.name === 'client' && ev.target.closest('#visitForm')) fillFromClient(ev.target.value.trim());
@@ -1886,6 +1981,285 @@ async function doAuth(kind) {
   btns.forEach(b => { b.disabled = false; });
 }
 
+/* ============ الخطة الأسبوعية + المشاكل (صفحتين جوه تبويب المهام) ============ */
+// الأسبوع من السبت للجمعة. البيانات في مستند واحد لكل نوع: meta/plans و meta/problems
+const weekStart = d => addDays(d, -DAY_ORDER.indexOf(wdayOf(d)));
+const planKey = () => S.planWeek || weekStart(today());
+const PKINDS = { ...KINDS, office: 'مكتب / اجتماع' };
+const gid = () => Math.random().toString(36).slice(2, 8) + Date.now().toString(36).slice(-3);
+const planOf = wk => { const p = S.plans?.[wk]; return { items: Array.isArray(p?.items) ? p.items : [], notes: p?.notes || '' }; };
+const planLabel = i => [i.client, i.text].filter(Boolean).join(' — ');
+function savePlan(wk, plan) {
+  S.plans = { ...S.plans, [wk]: plan };
+  api.mergeMeta(S.user.uid, 'plans', { [wk]: plan }).catch(e => toast('تعذر الحفظ: ' + (e.code || e.message)));
+  renderSoon();
+}
+function firstWorkDay(wk, from) {
+  const w = workCfg(), marks = marksOf(S.days);
+  for (let i = 0; i < 7; i++) { const d = addDays(wk, i); if (d >= from && dayKindOf(d, marks, w) === 'work') return d; }
+  return wk;
+}
+// الخطة الجاهزة: الاجتماع الأسبوعي يوم السبت + روتين أيام الشغل (بنود الروتين r:1 مش بتظهر في تقرير الاجتماع)
+function planTemplate(wk) {
+  const w = workCfg(), marks = marksOf(S.days), items = [];
+  const add = (date, kind, text) => items.push({ id: gid(), date, kind, client: '', text, done: false, r: 1 });
+  let last = '';
+  for (let i = 0; i < 7; i++) {
+    const d = addDays(wk, i);
+    if (dayKindOf(d, marks, w) !== 'work') continue;
+    const wd = wdayOf(d);
+    if (wd === 6) {
+      add(d, 'office', 'الاجتماع الأسبوعي بالمكتب');
+      add(d, 'office', 'تجهيز: خطة الأسبوع القادم + إنجازات الأسبوع السابق + ملف عروض الأسعار');
+      continue;
+    }
+    last = d;
+    add(d, 'visit', 'زيارات ميدانية حسب خط السير المعتمد');
+    add(d, 'call', 'متابعة عروض الأسعار المعلقة (اتصال / واتساب)');
+    if (wd === 0) add(d, 'call', 'متابعة المستحقات المالية للعملاء');
+    add(d, 'other', 'إرسال تقرير اليوم على الجروب');
+  }
+  if (last) add(last, 'other', 'تحديث ملف عروض الأسعار + تجهيز خطة الأسبوع القادم');
+  return items;
+}
+// متابعات (من الزيارات) تخص الأسبوع ده أو متأخرة ولسه مش في الخطة
+function planSugg(wk, plan) {
+  const end = addDays(wk, 6), have = new Set(plan.items.map(i => i.src).filter(Boolean));
+  return S.visits.filter(v => v.followUp && !v.done && v.followUp <= end && !have.has(v.id)).sort((a, b) => (a.followUp < b.followUp ? -1 : 1));
+}
+function suggItem(v, wk) {
+  const k = kindOf(v);
+  return { id: gid(), date: v.followUp >= wk ? v.followUp : firstWorkDay(wk, today() > wk ? today() : wk), kind: k, client: v.client, text: 'متابعة: ' + (v.next || 'متابعة'), done: false, src: v.id };
+}
+function markPlanDone(link, vid) {
+  const plan = planOf(link.wk);
+  if (!plan.items.some(x => x.id === link.id)) return;
+  savePlan(link.wk, { ...plan, items: plan.items.map(x => (x.id === link.id ? { ...x, done: true, vid } : x)) });
+}
+// زيارة اتسجلت لعميل موجود في خطة اليوم من غير ما أدوس «سجّل» → نعلّم البند تلقائي
+function autoMatchPlan(d, vid) {
+  const wk = weekStart(d.date), key = (d.client || '').trim().toLowerCase(), plan = planOf(wk);
+  const it = plan.items.find(x => !x.done && x.date === d.date && x.client && x.client.trim().toLowerCase() === key);
+  if (it) markPlanDone({ wk, id: it.id }, vid);
+}
+
+function tasksView() {
+  const openN = probList().filter(p => p.status !== 'done').length;
+  const seg = `<div class="seg" style="grid-template-columns:repeat(3,1fr);margin-top:6px">${[['list', 'المهام'], ['plan', 'الخطة'], ['prob', 'المشاكل' + (openN ? ` (${openN})` : '')]].map(([k, l]) =>
+    `<button class="${S.vPage === k ? 'on' : ''}" data-act="vPage" data-p="${k}">${l}</button>`).join('')}</div>`;
+  return seg + (S.vPage === 'plan' ? planView() : S.vPage === 'prob' ? problemsView() : visitsView());
+}
+
+function planRow(i) {
+  const rec = !i.done && KINDS[i.kind];
+  return `<div class="prow ${i.done ? 'done' : ''}">
+    <button class="pchk" data-act="pDone" data-id="${esc(i.id)}" aria-label="${i.done ? 'إلغاء التنفيذ' : 'تم'}">${i.done ? ic('check', 18) : ''}</button>
+    <button class="pmid" data-act="pEdit" data-id="${esc(i.id)}"><b>${esc(i.client || i.text)}</b><small>${esc(PKINDS[i.kind] || '')}${i.client && i.text ? ' · ' + esc(i.text) : ''}</small></button>
+    ${rec ? `<button class="link" data-act="pRec" data-id="${esc(i.id)}">سجّل</button>` : ''}</div>`;
+}
+
+function planView() {
+  const wk = planKey(), plan = planOf(wk), t = today(), w = workCfg(), marks = marksOf(S.days);
+  const items = plan.items, total = items.length, done = items.filter(i => i.done).length, pct = total ? Math.round(done / total * 100) : 0;
+  const cur = wk === weekStart(t), sugg = planSugg(wk, plan);
+  const prev = planOf(addDays(wk, -7)), carry = prev.items.filter(i => !i.done && i.client && !i.r);
+  const days = Array.from({ length: 7 }, (_, i) => addDays(wk, i));
+  return `
+  <div class="datebar">
+    <button class="icon-btn" data-act="pWeek" data-d="-1" aria-label="الأسبوع اللي فات">${ic('chev', 20)}</button>
+    <b>${dm(wk)} – ${dm(addDays(wk, 6))}${cur ? ' · الأسبوع ده' : ''}</b>
+    <button class="icon-btn flip" data-act="pWeek" data-d="1" aria-label="الأسبوع الجاي">${ic('chev', 20)}</button></div>
+  ${cur ? '' : '<div style="text-align:center"><button class="link" data-act="pThis">الرجوع للأسبوع ده</button></div>'}
+  ${total ? `<div class="pprog"><div class="bar"><i style="width:${pct}%"></i></div><small>${done} من ${total} خلصت · ${pct}%</small></div>` : `
+  <div class="card" style="margin-top:12px"><h3>خطة الأسبوع</h3>
+    <p class="hint">مفيش خطة للأسبوع ده لسه. «الخطة الجاهزة» بتجهّز لك الاجتماع الأسبوعي يوم السبت وروتين كل يوم شغل (زيارات، متابعة عروض الأسعار، تقرير اليوم)، وبتضيف المتابعات المستحقة من زياراتك.</p>
+    <button class="btn pri block" data-act="pTemplate">${ic('list', 20)} جهّز الخطة الجاهزة</button>
+    <button class="btn block" style="margin-top:8px" data-act="pAddFab">${ic('plus', 20)} أضيف بند بنفسي</button></div>`}
+  ${total ? days.map(d => {
+    const k = dayKindOf(d, marks, w), its = items.filter(i => i.date === d);
+    return `<div class="pday ${d === t ? 'today' : ''} ${k === 'work' ? '' : 'off'}">
+      <div class="ph"><b>${DAY_AR[wdayOf(d)]} ${dm(d)}</b>${k === 'work' ? '' : `<span class="pill">${DAYKIND[k]}</span>`}<span class="grow"></span><button class="link" data-act="pAdd" data-d="${d}">+ بند</button></div>
+      ${its.map(planRow).join('')}</div>`;
+  }).join('') : ''}
+  ${carry.length ? `<button class="btn block" style="margin-top:12px" data-act="pCarry">${ic('refresh', 20)} رحّل ${carry.length} بند ماتنفذش من الأسبوع اللي فات</button>` : ''}
+  ${sugg.length ? `<div class="sec"><span>متابعات مستحقة (${sugg.length})</span>${sugg.length > 1 ? '<button class="link" data-act="pSuggAll">ضيف الكل</button>' : ''}</div>
+  <div class="list">${sugg.slice(0, 8).map(v => `<div class="row"><span class="mid"><b>${esc(v.client)}</b><small>${esc(v.next || 'متابعة')} · ${dm(v.followUp)}</small></span>
+    <button class="link" data-act="pSugg" data-id="${esc(v.id)}">ضيف</button></div>`).join('')}</div>` : ''}
+  ${total ? `<button class="btn block" style="margin-top:12px" data-act="pTemplate">${ic('list', 20)} ضيف بنود الخطة الجاهزة</button>` : ''}
+  <label class="fld"><span>ملاحظات الأسبوع / محتاج إيه من الإدارة</span>
+    <textarea class="inp" id="planNotes" rows="3" placeholder="مثلاً: محتاج عينات لعميل كذا، أو موافقة على تغيير خط السير">${esc(plan.notes)}</textarea></label>
+  <button class="btn block" style="margin-top:12px" data-act="pReport">${ic('send', 20)} تقرير الاجتماع الأسبوعي (واتساب)</button>`;
+}
+
+function openPlanItemSheet(id, date) {
+  const wk = planKey(), it = id ? planOf(wk).items.find(x => x.id === id) : null;
+  if (id && !it) return;
+  S.planEdit = { wk, id: id || null };
+  const t = today(), d0 = it?.date || date || (t >= wk && t <= addDays(wk, 6) ? t : wk), kind = it?.kind || 'visit';
+  const clients = [...new Set(S.visits.map(v => v.client).filter(Boolean))].slice(0, 80);
+  showSheet(`
+  <div class="sheet-h"><b>${it ? 'تعديل بند' : 'بند جديد في الخطة'}</b><button class="icon-btn" data-act="closeSheet" aria-label="إغلاق">${ic('x')}</button></div>
+  <form id="planForm" autocomplete="off" novalidate>
+    <div class="reschips kindchips">${Object.entries(PKINDS).map(([k, l]) =>
+      `<button type="button" class="chip ${k === kind ? 'on' : ''}" data-act="pKind" data-k="${k}">${l}</button>`).join('')}</div>
+    <input type="hidden" name="kind" value="${kind}">
+    <label class="fld"><span>العميل / الجهة (اختياري)</span><input class="inp" name="client" list="dl-pclients" value="${esc(it?.client || '')}" placeholder="مثلاً: مستشفى عين شمس الجامعي"></label>
+    <datalist id="dl-pclients">${clients.map(c => `<option value="${esc(c)}">`).join('')}</datalist>
+    <label class="fld"><span>المطلوب</span><input class="inp" name="text" value="${esc(it?.text || '')}" placeholder="مثلاً: تقديم عرض سعر / سحب جهاز"></label>
+    <label class="fld"><span>اليوم</span><input class="inp" type="date" name="date" value="${d0}" min="${wk}" max="${addDays(wk, 6)}"></label>
+    <div class="sheet-actions"><button class="btn pri block" type="submit">حفظ</button>
+      ${it ? '<button class="btn block danger" type="button" data-act="pDel">مسح البند</button>' : ''}</div>
+  </form>`);
+}
+function savePlanForm() {
+  const f = $('#planForm'), g = n => (f.querySelector(`[name=${n}]`)?.value || '').trim();
+  const { wk, id } = S.planEdit, d = g('date'), kind = PKINDS[g('kind')] ? g('kind') : 'visit', client = g('client'), text = g('text');
+  if (!client && !text) return toast('اكتب العميل أو المطلوب');
+  if (!d || d < wk || d > addDays(wk, 6)) return toast('اليوم لازم يكون جوه الأسبوع ده');
+  const plan = planOf(wk), items = plan.items.map(x => ({ ...x })), i = id ? items.findIndex(x => x.id === id) : -1;
+  if (i >= 0) Object.assign(items[i], { kind, client, text, date: d });
+  else items.push({ id: gid(), date: d, kind, client, text, done: false });
+  savePlan(wk, { ...plan, items }); requestClose(); toast('اتحفظ ✓');
+}
+
+function weeklyReportText() {
+  const c = cfg(), wk = planKey(), end = addDays(wk, 6), prev = addDays(wk, -7), pend = addDays(wk, -1);
+  const vis = visitsIn(S.visits, prev, pend), pp = planOf(prev).items.filter(i => !i.r), plan = planOf(wk), L = [];
+  L.push(`*اجتماع الأسبوع — ${c.company}*`);
+  if (c.employee) L.push(`الموظف: ${c.employee}`);
+  L.push(`أسبوع ${dmy(wk)} إلى ${dmy(end)}`, '', `*إنجازات الأسبوع السابق (${dm(prev)} – ${dm(pend)})*`);
+  if (vis.length) {
+    L.push(`- ${kindCountText(vis)}`, `- عملاء مختلفين: ${new Set(vis.map(v => v.client)).size}`);
+    const by = {}; vis.forEach(v => { if (v.result) by[v.result] = (by[v.result] || 0) + 1; });
+    const rp = Object.keys(RESULTS).filter(k => by[k]).map(k => `${RESULTS[k]} ${by[k]}`).join(' · ');
+    if (rp) L.push(`- النتائج: ${rp}`);
+  } else L.push('- مفيش مهام مسجّلة');
+  if (pp.length) L.push(`- تنفيذ الخطة: ${pp.filter(i => i.done).length} من ${pp.length} بند`);
+  const undone = pp.filter(i => !i.done && i.client);
+  if (undone.length) L.push(`- لسه ماتنفذش: ${undone.map(i => i.client).join('، ')}`);
+  const quotes = visitsIn(S.visits, addDays(pend, -13), pend).filter(v => v.result === 'quote');
+  if (quotes.length) { L.push('', '*عروض أسعار مطلوبة (آخر أسبوعين)*'); quotes.forEach(v => L.push(`- ${v.client}${v.followUp ? ` — متابعة ${dm(v.followUp)}` : ''}`)); }
+  const open = probList().filter(p => p.status !== 'done');
+  if (open.length) { L.push('', '*مشاكل مفتوحة*'); open.slice(0, 8).forEach(p => L.push(`- ${p.title}${p.client ? ` (${p.client})` : ''} — من ${dm(p.date)}`)); }
+  L.push('', '*خطة الأسبوع*');
+  const mine = plan.items.filter(i => !i.r);
+  if (!mine.length) L.push('- لسه ماتحددتش');
+  for (let i = 0; i < 7; i++) {
+    const d = addDays(wk, i), its = mine.filter(x => x.date === d);
+    if (!its.length) continue;
+    L.push(`${DAY_AR[wdayOf(d)]} ${dm(d)}`); its.forEach(x => L.push(`  ${x.done ? '✓' : '•'} ${planLabel(x)}`));
+  }
+  if (plan.notes) L.push('', '*ملاحظات / محتاج من الإدارة:*', plan.notes);
+  return L.join('\n');
+}
+
+/* --- المشاكل: كل مشكلة بتاريخها وتسلسل موقفها، وتقرير مفصل يتبعت للإدارة --- */
+const PCATS = ['توريد', 'مالية', 'تصنيع', 'تركيب', 'عميل', 'داخلية', 'أخرى'];
+const PSTAT = { open: 'مفتوحة', esc: 'اتصعّدت للإدارة', done: 'اتحلت' };
+const PST_CLS = { open: 'rs-later', esc: 'rs-quote', done: 'rs-won' };
+const probList = src => Object.values(src === undefined ? S.problems || {} : src || {}).filter(p => p && typeof p === 'object' && p.title)
+  .sort((a, b) => (b.date || '').localeCompare(a.date || '') || (b.ts || 0) - (a.ts || 0));
+const ageDays = d => Math.max(0, Math.round((Date.parse(today()) - Date.parse(d)) / 864e5));
+const probOverdue = p => p.status !== 'done' && !!p.due && p.due < today();
+function saveProb(p) {
+  S.problems = { ...S.problems, [p.id]: p };
+  api.mergeMeta(S.user.uid, 'problems', { [p.id]: p }).catch(e => toast('تعذر الحفظ: ' + (e.code || e.message)));
+  renderSoon();
+}
+function probRow(p) {
+  const od = probOverdue(p);
+  return `<button class="row" data-act="pbOpen" data-id="${esc(p.id)}">
+    <span class="ico ${od ? 'rs-lost' : PST_CLS[p.status] || 'rs-later'}">${ic('shield', 20)}</span>
+    <span class="mid"><b>${esc(p.title)}</b><small>${esc([p.cat, p.client].filter(Boolean).join(' · '))} · ${dm(p.date)}${p.status === 'done' ? '' : ' · من ' + ageDays(p.date) + ' يوم'}${od ? ' · عدّى الموعد' : ''}</small></span>
+    <span class="pill ${od ? 'rs-lost' : PST_CLS[p.status] || ''}">${PSTAT[p.status] || ''}</span></button>`;
+}
+function problemsView() {
+  const all = probList(), open = all.filter(p => p.status !== 'done');
+  const list = S.probF === 'all' ? all : S.probF === 'done' ? all.filter(p => p.status === 'done') : open;
+  return `
+  <button class="tile main" style="margin-top:12px" data-act="pbAdd"><span class="ib">${ic('shield', 26)}</span><span><b>سجّل مشكلة جديدة</b><small>توريد · مالية · تصنيع · تركيب · عميل</small></span></button>
+  <div class="seg" style="grid-template-columns:repeat(3,1fr);margin-top:12px">${[['open', `مفتوحة (${open.length})`], ['done', 'اتحلت'], ['all', 'الكل']].map(([k, l]) =>
+    `<button class="${S.probF === k ? 'on' : ''}" data-act="pbF" data-f="${k}">${l}</button>`).join('')}</div>
+  ${list.length ? `<div class="list" style="margin-top:12px">${list.map(probRow).join('')}</div>`
+    : `<div class="empty">${ic('check', 40)}<div>${S.probF === 'open' ? 'مفيش مشاكل مفتوحة' : 'مفيش مشاكل هنا'}</div></div>`}
+  <p class="hint" style="margin-top:12px">اللائحة بتطلب تقرير مفصل بالتواريخ والموقف لأي مشكلة. افتح المشكلة وسجّل كل جديد في «تسلسل الموقف»، ولما تحتاج ابعت «التقرير المفصل» للإدارة.</p>`;
+}
+function openProbForm(id) {
+  const p = id ? S.problems?.[id] : null;
+  if (id && !p) return;
+  S.probId = id || null;
+  const clients = [...new Set(S.visits.map(v => v.client).filter(Boolean))].slice(0, 80), cat = p?.cat || PCATS[0];
+  showSheet(`
+  <div class="sheet-h"><b>${p ? 'تعديل المشكلة' : 'مشكلة جديدة'}</b><button class="icon-btn" data-act="closeSheet" aria-label="إغلاق">${ic('x')}</button></div>
+  <form id="probForm" autocomplete="off" novalidate>
+    <label class="fld"><span>عنوان المشكلة</span><input class="inp" name="title" value="${esc(p?.title || '')}" placeholder="مثلاً: تأخر توريد الجهاز للعميل"></label>
+    <div class="reschips kindchips" style="margin-top:10px">${PCATS.map(k => `<button type="button" class="chip ${k === cat ? 'on' : ''}" data-act="pbCat" data-k="${k}">${k}</button>`).join('')}</div>
+    <input type="hidden" name="cat" value="${esc(cat)}">
+    <label class="fld"><span>العميل / الجهة (اختياري)</span><input class="inp" name="client" list="dl-pbclients" value="${esc(p?.client || '')}"></label>
+    <datalist id="dl-pbclients">${clients.map(c => `<option value="${esc(c)}">`).join('')}</datalist>
+    <label class="fld"><span>التفاصيل (إيه اللي حصل بالظبط)</span><textarea class="inp" name="detail" rows="4" placeholder="اكتب الواقع بالتفصيل">${esc(p?.detail || '')}</textarea></label>
+    <div class="pair">
+      <label class="fld"><span>تاريخ حدوثها</span><input class="inp" type="date" name="date" value="${esc(p?.date || today())}"></label>
+      <label class="fld"><span>المدة المناسبة للحل (لحد)</span><input class="inp" type="date" name="due" value="${esc(p?.due || '')}"></label>
+    </div>
+    <div class="sheet-actions"><button class="btn pri block" type="submit">حفظ</button></div>
+  </form>`);
+}
+function saveProbForm() {
+  const f = $('#probForm'), g = n => (f.querySelector(`[name=${n}]`)?.value || '').trim();
+  const title = g('title');
+  if (!title) return toast('اكتب عنوان المشكلة');
+  const old = S.probId ? S.problems?.[S.probId] : null, id = old?.id || gid();
+  saveProb({ id, title, cat: g('cat') || PCATS[0], client: g('client'), detail: g('detail'), date: g('date') || today(), due: g('due'),
+    status: old?.status || 'open', updates: old?.updates || [], solvedAt: old?.solvedAt || '', ts: old?.ts || Date.now() });
+  toast('اتحفظت ✓');
+  if (old) openProbSheet(id); else requestClose();
+}
+function openProbSheet(id) {
+  const p = S.problems?.[id];
+  if (!p) return;
+  S.probId = id;
+  const od = probOverdue(p), ups = [...(p.updates || [])].sort((a, b) => (a.d < b.d ? -1 : 1));
+  showSheet(`
+  <div class="sheet-h"><b>${esc(p.title)}</b><button class="icon-btn" data-act="closeSheet" aria-label="إغلاق">${ic('x')}</button></div>
+  <div class="reschips">${Object.entries(PSTAT).map(([k, l]) => `<button type="button" class="chip ${p.status === k ? 'on' : ''}" data-act="pbStat" data-s="${k}">${l}</button>`).join('')}</div>
+  <div class="line"><span>النوع</span><b>${esc(p.cat || '')}${p.client ? ' · ' + esc(p.client) : ''}</b></div>
+  <div class="line"><span>تاريخ حدوثها</span><b>${dmy(p.date)}${p.status === 'done' ? '' : ' (من ' + ageDays(p.date) + ' يوم)'}</b></div>
+  ${p.due ? `<div class="line"><span>المدة المناسبة للحل</span><b ${od ? 'style="color:var(--bad)"' : ''}>${dmy(p.due)}${od ? ' · عدّى الموعد' : ''}</b></div>` : ''}
+  ${p.status === 'done' && p.solvedAt ? `<div class="line"><span>اتحلت يوم</span><b>${dmy(p.solvedAt)}</b></div>` : ''}
+  ${p.detail ? `<p class="pbdetail">${esc(p.detail)}</p>` : ''}
+  <div class="sec"><span>تسلسل الموقف</span></div>
+  ${ups.length ? `<div class="tl">${ups.map(u => `<div><b>${dmy(u.d)}</b><span>${esc(u.t)}</span></div>`).join('')}</div>` : '<div class="empty" style="padding:14px">لسه مفيش تحديثات</div>'}
+  <form id="probUpdForm" autocomplete="off" novalidate><div class="vadd"><input class="inp" name="ut" placeholder="تحديث جديد على الموقف…"><button class="btn pri" type="submit">إضافة</button></div></form>
+  <div class="btns" style="grid-template-columns:repeat(3,1fr);margin-top:14px">
+    <button class="btn" data-act="pbReport">${ic('send', 22)}<span>تقرير مفصل</span></button>
+    <button class="btn" data-act="pbEdit">${ic('sliders', 22)}<span>تعديل</span></button>
+    <button class="btn danger" data-act="pbDel">${ic('trash', 22)}<span>مسح</span></button>
+  </div>`);
+}
+function probText(p) {
+  const c = cfg(), L = [`*تقرير مشكلة — ${c.company}*`];
+  if (c.employee) L.push(`الموظف: ${c.employee}`);
+  L.push(`النوع: ${p.cat || ''}${p.client ? ` | العميل: ${p.client}` : ''}`, `المشكلة: ${p.title}`);
+  if (p.detail) L.push(`التفاصيل: ${p.detail}`);
+  L.push(`تاريخ حدوثها: ${dmy(p.date)}`);
+  if (p.due) L.push(`المدة المناسبة للحل: لحد ${dmy(p.due)}`);
+  L.push(`الحالة: ${PSTAT[p.status] || ''}${p.status === 'done' && p.solvedAt ? ` (${dmy(p.solvedAt)})` : ''}`);
+  const ups = [...(p.updates || [])].sort((a, b) => (a.d < b.d ? -1 : 1));
+  if (ups.length) { L.push('', '*تسلسل الموقف:*'); ups.forEach(u => L.push(`${dm(u.d)} — ${u.t}`)); }
+  return L.join('\n');
+}
+// ملخص الخطة والمشاكل لموظف (للأدمن)
+function adminPlanProbHtml(u) {
+  const wk = weekStart(today()), its = (u.plans?.[wk]?.items) || [], dn = its.filter(i => i.done).length;
+  const pr = probList(u.problems || {}), open = pr.filter(p => p.status !== 'done');
+  return `<div class="sec"><span>الخطة والمشاكل</span></div>
+  <div class="list"><div class="row"><span class="mid"><b>خطة الأسبوع ده</b><small>${its.length ? `${dn} من ${its.length} بند خلصت` : 'لسه ماتحددتش'}</small></span></div>
+  ${open.slice(0, 6).map(p => `<div class="row"><span class="mid"><b>${esc(p.title)}</b><small>${esc([p.cat, p.client].filter(Boolean).join(' · '))} · ${dm(p.date)} · من ${ageDays(p.date)} يوم${probOverdue(p) ? ' · عدّى الموعد' : ''}</small></span>
+    <span class="pill ${probOverdue(p) ? 'rs-lost' : PST_CLS[p.status] || ''}">${PSTAT[p.status] || ''}</span></div>`).join('')}
+  ${open.length ? '' : '<div class="row"><span class="mid"><small>مفيش مشاكل مفتوحة</small></span></div>'}</div>`;
+}
+
 /* ============ تشغيل ============ */
 let unsubs = [];
 const watchErr = e => {
@@ -1905,7 +2279,9 @@ function startWatchers(uid) {
     api.watchSettlements(uid, (list, info) => { S.settlements = list; noteSync('c', info); renderSoon(); }, watchErr),
     api.watchVisits(uid, (list, info) => { S.visits = list; noteSync('v', info); renderSoon(); }, watchErr),
     api.watchWork(w => { S.work = w; renderSoon(); }, e => console.warn('work', e)),
-    api.watchDays(uid, list => { S.days = list; renderSoon(); }, e => console.warn('days', e))
+    api.watchDays(uid, list => { S.days = list; renderSoon(); }, e => console.warn('days', e)),
+    api.watchMeta(uid, 'plans', d => { S.plans = d; renderSoon(); }, e => console.warn('plans', e)),
+    api.watchMeta(uid, 'problems', d => { S.problems = d; renderSoon(); }, e => console.warn('problems', e))
   ];
 }
 function stopWatchers() {
@@ -1913,6 +2289,7 @@ function stopWatchers() {
   unsubs = []; S.entries = []; S.settings = {}; S.settlements = [];
   S.sync = { e: false, s: false, c: false, v: false }; S.visits = []; S.isAdmin = false; S.adminSel = null;
   S.work = {}; S.days = []; S.dayT = null; S.wk = null;
+  S.plans = {}; S.problems = {}; S.planWeek = ''; S.vPage = 'list'; S.vPlan = null;
   S.admin = { state: 'idle', users: [], at: 0, err: '' }; S.profSynced = false;
   S.rep = { state: 'idle', ym: '', users: [], at: 0, err: '' }; S.adminPage = 'home';
 }

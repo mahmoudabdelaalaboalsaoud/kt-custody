@@ -321,6 +321,30 @@ textarea.inp{min-height:66px;resize:none}
 .daycard.k-errand .dot,.daycard.k-travel .dot{background:#8b5cf6}
 .daycard .dact{flex:none;display:flex;flex-direction:column;align-items:flex-end;gap:2px}
 .daycard .mid b{white-space:normal}
+/* الخطة الأسبوعية */
+.pprog{margin:12px 2px 4px}
+.pprog .bar{height:9px;border-radius:99px;background:var(--line);overflow:hidden}
+.pprog .bar i{display:block;height:100%;background:var(--pri);border-radius:99px;transition:width .3s}
+.pprog small{display:block;margin-top:5px;color:var(--mut);font-weight:700;font-size:12.5px}
+.pday{background:var(--card);border:1px solid var(--line);border-radius:16px;margin-top:10px;overflow:hidden}
+.pday.today{border-color:var(--pri);box-shadow:0 0 0 1.5px var(--pri)}
+.pday.off{opacity:.8}
+.pday .ph{display:flex;align-items:center;gap:8px;padding:10px 14px;background:color-mix(in srgb,var(--pri) 7%,var(--card))}
+.pday .ph b{font-weight:800;font-size:14.5px}
+.pday .ph .grow{flex:1}
+.prow{display:flex;align-items:center;gap:10px;padding:10px 12px;border-top:1px solid var(--line)}
+.prow .pchk{flex:none;width:28px;height:28px;border-radius:9px;border:2px solid var(--line);display:grid;place-items:center;color:#fff;background:var(--card)}
+.prow.done .pchk{background:var(--pri);border-color:var(--pri)}
+.prow .pmid{flex:1;min-width:0;text-align:start}
+.prow .pmid b{display:block;font-size:14.5px;font-weight:700}
+.prow .pmid small{display:block;color:var(--mut);font-size:12.5px}
+.prow.done .pmid{opacity:.55;text-decoration:line-through}
+/* المشاكل */
+.pbdetail{white-space:pre-wrap;background:var(--bg);border-radius:12px;padding:10px 12px;margin:10px 0 0;font-size:14px;line-height:1.7}
+.tl{border-inline-start:2px solid var(--line);margin:6px 8px;padding-inline-start:12px}
+.tl>div{padding:6px 0}
+.tl b{display:block;font-size:12px;color:var(--mut);font-weight:700}
+.tl span{font-size:14px;line-height:1.6}
 /* التصفية لحد مصروف */
 .cutsel{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:8px;padding:8px 10px;border-radius:10px;background:color-mix(in srgb,var(--pri) 12%,var(--card));font-size:13px}
 .cutsel b{font-weight:700}

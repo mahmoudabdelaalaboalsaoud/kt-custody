@@ -80,6 +80,12 @@ if (configured) {
     saveDay: (uid, date, data) => F.setDoc(F.doc(col(uid, 'days'), date), { ...data, date }),
     removeDay: (uid, date) => F.deleteDoc(F.doc(col(uid, 'days'), date)),
 
+    // الخطة الأسبوعية + المشاكل: مستند لكل نوع جوه meta (قواعد فايربيس الحالية بتغطيها من غير أي تعديل)
+    watchMeta: (uid, id, cb, onErr) =>
+      F.onSnapshot(F.doc(db, 'users', uid, 'meta', id), META, s => cb(s.exists() ? s.data() : {}, info(s)), onErr),
+    mergeMeta: (uid, id, patch) => F.setDoc(F.doc(db, 'users', uid, 'meta', id), patch, { merge: true }),
+    delKey: () => F.deleteField(),
+
     saveEntry: (uid, id, data) => F.setDoc(F.doc(col(uid, 'entries'), id), data),
     removeEntry: (uid, id) => F.deleteDoc(F.doc(col(uid, 'entries'), id)),
     saveSettings: (uid, patch) => F.setDoc(settingsRef(uid), patch, { merge: true }),
@@ -118,13 +124,18 @@ if (configured) {
       const snap = await F.getDocs(F.collection(db, 'users'));
       const users = snap.docs.map(plain);
       await Promise.all(users.map(async u => {
-        const [e, st, se, vi, dy] = await Promise.all([
+        const mref = id => F.doc(db, 'users', u.id, 'meta', id);
+        const [e, st, se, vi, dy, pb, pl] = await Promise.all([
           F.getDocs(F.query(col(u.id, 'entries'), F.where('settled', '==', false))),
           F.getDoc(settingsRef(u.id)),
           F.getDocs(F.query(col(u.id, 'settlements'), F.orderBy('number', 'desc'), F.limit(30))),
           F.getDocs(F.query(col(u.id, 'visits'), F.orderBy('date', 'desc'), F.limit(80))),
-          F.getDocs(F.query(col(u.id, 'days'), F.orderBy('date', 'desc'), F.limit(150)))
+          F.getDocs(F.query(col(u.id, 'days'), F.orderBy('date', 'desc'), F.limit(150))),
+          F.getDoc(mref('problems')).catch(() => null),
+          F.getDoc(mref('plans')).catch(() => null)
         ]);
+        u.problems = pb && pb.exists() ? pb.data() : {};
+        u.plans = pl && pl.exists() ? pl.data() : {};
         u.days = dy.docs.map(plain);
         u.entries = e.docs.map(plain);
         u.settings = st.exists() ? st.data() : {};
@@ -155,14 +166,19 @@ if (configured) {
 
     /* ---------- نسخة احتياطية ---------- */
     backupAll: async uid => {
-      const [e, s, v, st] = await Promise.all([
+      const mref = id => F.doc(db, 'users', uid, 'meta', id);
+      const [e, s, v, st, pl, pb] = await Promise.all([
         F.getDocs(col(uid, 'entries')), F.getDocs(col(uid, 'settlements')),
-        F.getDocs(col(uid, 'visits')), F.getDoc(settingsRef(uid))
+        F.getDocs(col(uid, 'visits')), F.getDoc(settingsRef(uid)),
+        F.getDoc(mref('plans')).catch(() => null), F.getDoc(mref('problems')).catch(() => null)
       ]);
-      return { entries: e.docs.map(plain), settlements: s.docs.map(plain), visits: v.docs.map(plain), settings: st.exists() ? st.data() : {} };
+      return { entries: e.docs.map(plain), settlements: s.docs.map(plain), visits: v.docs.map(plain), settings: st.exists() ? st.data() : {},
+        plans: pl && pl.exists() ? pl.data() : {}, problems: pb && pb.exists() ? pb.data() : {} };
     },
     // استرجاع: بيكتب بس المستندات الناقصة (الكشوف مش بترجع لأنها محمية)
-    restoreDocs: async (uid, entries, visits) => {
+    restoreDocs: async (uid, entries, visits, plans, problems) => {
+      if (plans && Object.keys(plans).length) await F.setDoc(F.doc(db, 'users', uid, 'meta', 'plans'), plans, { merge: true });
+      if (problems && Object.keys(problems).length) await F.setDoc(F.doc(db, 'users', uid, 'meta', 'problems'), problems, { merge: true });
       let batch = F.writeBatch(db), n = 0;
       const commits = [];
       const put = (c, x) => {
