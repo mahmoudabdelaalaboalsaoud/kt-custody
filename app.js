@@ -1,7 +1,7 @@
 // عهدة كيم تيك — الإصدار 2
 import { configured, api } from './fb.js';
 
-const APP_V = '2.12.1';
+const APP_V = '2.13.0';
 const ADMIN_EMAILS = ['mahmoudabdelaalaboalsaoud@gmail.com']; // للعرض فقط — الحماية الفعلية في firestore.rules
 
 /* ============ أدوات صغيرة ============ */
@@ -87,7 +87,7 @@ const S = {
   tab: 'home', filter: 'all', endDate: '', upTo: '',
   online: navigator.onLine,
   sync: { e: false, s: false, c: false, v: false }, lastSync: 0,
-  visits: [], vDate: '', vRange: 'day', editVisit: null, vGeo: null,
+  visits: [], vDate: '', vRange: 'day', vFrom: '', vTo: '', editVisit: null, vGeo: null,
   adminPage: 'home', rep: { state: 'idle', ym: '', users: [], at: 0, err: '' }, restore: null,
   err: '', editId: null, stmt: null, settling: false,
   isAdmin: false, adminSel: null, admin: { state: 'idle', users: [], at: 0, err: '' },
@@ -510,6 +510,10 @@ const vSel = () => S.vDate || today();
 function vRangeOf(date, range) {
   if (range === 'week') return [addDays(date, -6), date];
   if (range === 'month') return [date.slice(0, 8) + '01', date];
+  if (range === 'custom') {
+    const a = S.vFrom || today().slice(0, 8) + '01', b = S.vTo || today();
+    return a <= b ? [a, b] : [b, a];
+  }
   return [date, date];
 }
 const visitsIn = (list, a, b) => list.filter(v => v.date >= a && v.date <= b)
@@ -535,7 +539,7 @@ function kindCountText(list) {
 
 function visitsView() {
   const date = vSel(), [a, b] = vRangeOf(date, S.vRange), list = visitsIn(S.visits, a, b), due = dueFollowups();
-  const names = { day: 'اليوم', week: 'الأسبوع', month: 'الشهر' };
+  const names = { day: 'اليوم', week: 'الأسبوع', month: 'الشهر', custom: 'الفترة' };
   const cnt = {}; list.forEach(v => { if (v.result) cnt[v.result] = (cnt[v.result] || 0) + 1; });
   const chips = Object.keys(RESULTS).filter(k => cnt[k]).map(k => `<span class="pill rs-${k}">${RESULTS[k]} ${cnt[k]}</span>`).join('');
   const title = S.vRange === 'day' ? dayLabel(date) : `${dmy(a)} – ${dmy(b)}`;
@@ -546,13 +550,15 @@ function visitsView() {
     <span class="ico rs-later">${ic('pin', 20)}</span>
     <span class="mid"><b>${esc(v.client)}</b><small>${esc(v.next || 'متابعة')}</small></span>
     <span class="pill rs-later">${dm(v.followUp)}</span></button>`).join('')}</div>` : ''}
-  <div class="datebar">
+  ${S.vRange === 'custom' ? `<div class="card" style="padding:10px 12px"><div class="grid2">
+    <label class="fld"><span>من يوم</span><input class="inp" type="date" id="vFrom" value="${a}"></label>
+    <label class="fld"><span>لحد يوم</span><input class="inp" type="date" id="vTo" value="${b}"></label></div></div>` : `<div class="datebar">
     <button class="icon-btn" data-act="vDay" data-d="-1" aria-label="اليوم السابق">${ic('chev', 20)}</button>
     <input class="inp" type="date" id="vDate" value="${date}">
     <button class="icon-btn" data-act="vDay" data-d="1" aria-label="اليوم التالي"><span class="flip" style="display:grid">${ic('chev', 20)}</span></button>
   </div>
-  ${S.vDate && S.vDate !== today() ? '<div style="text-align:center"><button class="link" data-act="vToday">الرجوع لليوم</button></div>' : ''}
-  <div class="seg" style="grid-template-columns:repeat(3,1fr);margin-top:10px">${[['day', 'يوم'], ['week', 'أسبوع'], ['month', 'شهر']].map(([k, l]) =>
+  ${S.vDate && S.vDate !== today() ? '<div style="text-align:center"><button class="link" data-act="vToday">الرجوع لليوم</button></div>' : ''}`}
+  <div class="seg" style="grid-template-columns:repeat(4,1fr);margin-top:10px">${[['day', 'يوم'], ['week', 'أسبوع'], ['month', 'شهر'], ['custom', 'فترة']].map(([k, l]) =>
     `<button class="${S.vRange === k ? 'on' : ''}" data-act="vRange" data-r="${k}">${l}</button>`).join('')}</div>
   <div class="sec"><span>${esc(title)}</span><span class="mut" style="font-weight:600">${kindCountText(list)}</span></div>
   ${chips ? `<div class="sumchips" style="margin:0 0 8px">${chips}</div>` : ''}
@@ -1756,7 +1762,25 @@ const ACTIONS = {
   },
   admVReport: () => {
     const u = adminUser(S.adminSel); if (!u) return;
-    showStatement(visitsReport(u.visits || [], { company: cfgOf(u.settings).company, employee: adminName(u), a: addDays(today(), -6), b: today() }));
+    const t = today();
+    showSheet(`
+    <div class="sheet-h"><b>تقرير مهام وزيارات ${esc(adminName(u))}</b><button class="icon-btn" data-act="closeSheet" aria-label="إغلاق">${ic('x')}</button></div>
+    <form id="admRangeForm" autocomplete="off">
+      <div class="grid2">
+        <label class="fld"><span>من يوم</span><input class="inp" type="date" name="a" value="${addDays(t, -6)}"></label>
+        <label class="fld"><span>لحد يوم</span><input class="inp" type="date" name="b" value="${t}"></label>
+      </div>
+      <div class="chips" style="margin:10px 0">
+        <button type="button" class="chip" data-act="admVQuick" data-r="day">اليوم</button>
+        <button type="button" class="chip" data-act="admVQuick" data-r="week">آخر 7 أيام</button>
+        <button type="button" class="chip" data-act="admVQuick" data-r="month">من أول الشهر</button></div>
+      <div class="sheet-actions"><button class="btn pri block" type="submit">${ic('receipt', 20)} عرض التقرير</button></div>
+    </form>`);
+  },
+  admVQuick: el => {
+    const f = $('#admRangeForm'), t = today(), r = el.dataset.r;
+    f.querySelector('[name=a]').value = r === 'day' ? t : r === 'week' ? addDays(t, -6) : t.slice(0, 8) + '01';
+    f.querySelector('[name=b]').value = t;
   },
   /* --- الخطة الأسبوعية --- */
   vPage: el => { S.vPage = el.dataset.p; render(); },
@@ -1923,6 +1947,12 @@ document.addEventListener('submit', ev => {
     if (!p || !t) return;
     saveProb({ ...p, updates: [...(p.updates || []), { d: today(), t }] }); openProbSheet(p.id); toast('اتضاف ✓');
   }
+  else if (id === 'admRangeForm') {
+    const u = adminUser(S.adminSel); if (!u) return;
+    let a = ev.target.querySelector('[name=a]').value || today(), b = ev.target.querySelector('[name=b]').value || today();
+    if (a > b) [a, b] = [b, a];
+    showStatement(visitsReport(u.visits || [], { company: cfgOf(u.settings).company, employee: adminName(u), a, b }));
+  }
   else if (id === 'workForm') saveWorkForm();
   else if (id === 'loginForm') doAuth('login');
 });
@@ -1939,6 +1969,8 @@ document.addEventListener('change', ev => {
   if (ev.target.id === 'endDate') { S.endDate = ev.target.value || ''; S.upTo = ''; render(); }
   else if (ev.target.id === 'planNotes') { const wk = planKey(), plan = planOf(wk); savePlan(wk, { ...plan, notes: ev.target.value.trim() }); }
   else if (ev.target.id === 'vDate') { S.vDate = ev.target.value || ''; render(); }
+  else if (ev.target.id === 'vFrom') { S.vFrom = ev.target.value || ''; render(); }
+  else if (ev.target.id === 'vTo') { S.vTo = ev.target.value || ''; render(); }
   else if (ev.target.id === 'restoreFile') { const f = ev.target.files[0]; ev.target.value = ''; if (f) restoreFile(f); }
   else if (ev.target.name === 'client' && ev.target.closest('#visitForm')) fillFromClient(ev.target.value.trim());
   else if (ev.target.name === 'd1' && ev.target.closest('#dayForm') && S.dayT) {
