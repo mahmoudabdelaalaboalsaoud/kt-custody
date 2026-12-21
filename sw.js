@@ -1,6 +1,6 @@
 // Service Worker — التطبيق يفتح فوراً وبدون إنترنت
 // ⚠ غيّر رقم النسخة تحت مع كل تحديث للملفات علشان الكاش يتجدد ويظهر تنبيه "نسخة جديدة"
-const V = 'kt-custody-v21';
+const V = 'kt-custody-v22';
 // كاش مكتبات فايربيس منفصل ومبيتمسحش مع تحديثات التطبيق (علشان يفضل يفتح أوفلاين بعد أي تحديث)
 const SDKC = 'kt-sdk-10.14.1';
 const SHELL = [
@@ -13,6 +13,7 @@ const SHELL = [
 const clean = async res => res.redirected
   ? new Response(await res.blob(), { status: res.status, statusText: res.statusText, headers: res.headers }) : res;
 const OFFLINE_HTML = '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><body dir="rtl" style="font-family:sans-serif;background:#0b1220;color:#fff;display:grid;place-items:center;height:100vh;margin:0;text-align:center"><div><h2>لازم تفتح التطبيق بنت مرة واحدة</h2><p>بعدها هيشتغل بدون إنترنت</p></div>';
+let slowUntil = 0;
 const FB = 'https://www.gstatic.com/firebasejs/10.14.1/';
 const SDK = ['firebase-app.js', 'firebase-auth.js', 'firebase-firestore.js'].map(f => FB + f);
 
@@ -56,20 +57,33 @@ self.addEventListener('fetch', e => {
   // أي طلب خارجي تاني (Firestore / Auth) نسيبه يعدي
   if (url.origin !== location.origin) return;
 
-  // صفحة التطبيق (أي تنقّل): بنقدّم '/' من الكاش دايماً ونحدّثها في الخلفية
-  if (req.mode === 'navigate') {
+  // ملفات التطبيق (الصفحة + js + css): الشبكة أولاً علشان النسخة الجديدة تنزل علطول،
+  // ولو مفيش نت (أو النت بطيء أكتر من 3 ثواني) بنفتح من الكاش فوراً — فالأوفلاين شغال زي ما هو
+  if (req.mode === 'navigate' || /\.(js|css|html|webmanifest)$/.test(url.pathname) || url.pathname === '/') {
     e.respondWith((async () => {
+      const nav = req.mode === 'navigate', key = nav ? '/' : req;
       const c = await caches.open(V);
-      const hit = (await c.match('/')) || (await c.match('/index.html'));
-      const upd = fetch('/', { cache: 'reload' }).then(async r => { if (r.ok) await c.put('/', await clean(r)); return r; }).catch(() => null);
-      if (hit) { e.waitUntil(upd); return hit; }
-      const r = await upd;
-      return r || new Response(OFFLINE_HTML, { status: 503, headers: { 'Content-Type': 'text/html; charset=utf-8' } });
+      const net = fetch(nav ? '/' : req, { cache: 'no-cache' }).then(async r => {
+        if (r.ok) await c.put(key, await clean(r.clone()));
+        return r;
+      });
+      const bg = net.catch(() => null);
+      const hit = nav ? ((await c.match('/')) || (await c.match('/index.html'))) : await c.match(req, { ignoreSearch: true });
+      if (!hit) {
+        const r = await bg;
+        return r || (nav ? new Response(OFFLINE_HTML, { status: 503, headers: { 'Content-Type': 'text/html; charset=utf-8' } }) : Response.error());
+      }
+      e.waitUntil(bg);
+      // لو الشبكة بطيئة (مفيش رد في 2.5 ثانية) نفتح من الكاش، وباقي الملفات في الـ 30 ثانية الجاية من الكاش علطول من غير انتظار
+      const ms = Date.now() < slowUntil ? 0 : 2500;
+      const r = await Promise.race([bg, new Promise(res => setTimeout(() => res(null), ms))]);
+      if (!r) slowUntil = Date.now() + 30000;
+      return r && r.ok ? (nav ? clean(r) : r) : hit;
     })());
     return;
   }
 
-  // باقي ملفات التطبيق: من الكاش فوراً وبنحدّث في الخلفية
+  // باقي الملفات (خطوط / أيقونات / مكتبات): من الكاش فوراً وبنحدّث في الخلفية
   e.respondWith((async () => {
     const c = await caches.open(V);
     const hit = await c.match(req, { ignoreSearch: true });

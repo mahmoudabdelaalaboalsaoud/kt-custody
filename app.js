@@ -1,7 +1,7 @@
 // عهدة كيم تيك — الإصدار 2
 import { configured, api } from './fb.js';
 
-const APP_V = '2.12.0';
+const APP_V = '2.12.1';
 const ADMIN_EMAILS = ['mahmoudabdelaalaboalsaoud@gmail.com']; // للعرض فقط — الحماية الفعلية في firestore.rules
 
 /* ============ أدوات صغيرة ============ */
@@ -2321,10 +2321,16 @@ if ('serviceWorker' in navigator) {
   let had = !!navigator.serviceWorker.controller;
   navigator.serviceWorker.addEventListener('controllerchange', () => {
     if (!had) { had = true; return; }
-    toast('في نسخة جديدة من التطبيق', { label: 'تحديث', fn: () => location.reload() }, 12000);
+    // لو مفيش نافذة مفتوحة ولا كتابة شغالة: نحدّث علطول، غير كده ننبّه عشان ما نضيّعش اللي بتكتبه
+    const busy = $('#sheetRoot')?.children.length || /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || '');
+    if (!busy) location.reload();
+    else toast('في نسخة جديدة من التطبيق', { label: 'تحديث', fn: () => location.reload() }, 12000);
   });
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('/sw.js').catch(() => {});
+    navigator.serviceWorker.register('/sw.js').then(reg => {
+      // لما ترجع للتطبيق بعد ما كان في الخلفية: نشوف لو فيه نسخة جديدة
+      document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') reg.update().catch(() => {}); });
+    }).catch(() => {});
     // نطلب من المتصفح ميمسحش كاش التطبيق وبيانات الأوفلاين لما المساحة تقل
     try { navigator.storage?.persist?.(); } catch (e) { /* ignore */ }
   });
