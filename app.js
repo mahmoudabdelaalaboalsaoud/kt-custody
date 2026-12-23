@@ -1,7 +1,7 @@
 // عهدة كيم تيك — الإصدار 2
 import { configured, api } from './fb.js';
 
-const APP_V = '2.13.0';
+const APP_V = '2.14.0';
 const ADMIN_EMAILS = ['mahmoudabdelaalaboalsaoud@gmail.com']; // للعرض فقط — الحماية الفعلية في firestore.rules
 
 /* ============ أدوات صغيرة ============ */
@@ -568,7 +568,7 @@ function visitsView() {
 }
 
 /* --- زيارة متعددة: جهة + أقسام (لكل قسم أشخاصه) + مهمات (بيرجع للحقول النصية القديمة عشان التقارير) --- */
-const TASK_KINDS = ['تقديم أوراق', 'سحب أجهزة', 'متابعة مستحقات', 'صيانة جهاز', 'تنسيق موعد', 'استفسار', ...PURPOSES];
+const TASK_KINDS = [...new Set(['استلام أوراق', 'تسليم أوراق', 'توصيل جهاز', 'استلام جهاز', 'تقديم أوراق', 'سحب أجهزة', 'متابعة مستحقات', 'صيانة جهاز', 'إنهاء إجراءات', 'شراء / توريد', 'تنسيق موعد', 'استفسار', ...PURPOSES])];
 const ROLES = ['مدير مشتريات', 'عميد الكلية', 'مدير معمل', 'مسؤول معمل', 'محاسب', 'مهندس صيانة'];
 const vPlaces = v => Array.isArray(v.places) ? v.places : (v.place ? [v.place] : []);
 const vTasks = v => Array.isArray(v.tasks) ? v.tasks : (v.purpose ? [{ k: v.purpose, note: '', done: false }] : []);
@@ -640,15 +640,15 @@ function openVisitSheet(o = {}) {
       <label class="fld" style="margin-top:4px"><span>التاريخ</span><input class="inp" type="date" name="date" value="${esc(d.date)}"></label>
       <label class="fld" style="margin-top:4px"><span>الوقت</span><input class="inp" type="time" name="time" value="${esc(d.time)}"></label>
     </div>
-    <label class="fld"><span>العميل / الجهة</span><input class="inp" name="client" list="dl-clients" value="${esc(d.client)}" placeholder="مثلاً: مستشفى عين شمس"></label>
+    <label class="fld"><span>الجهة / المكان</span><input class="inp" name="client" list="dl-clients" value="${esc(d.client)}" placeholder="عميل أو أي مكان — مثلاً: مستشفى عين شمس · موقف السلام · مكتب الشحن"></label>
     <div class="georow" id="geoRow" style="${d.kind === 'visit' ? '' : 'display:none'}"><button type="button" class="gps-pill" data-act="geoGet" aria-label="تحديد موقع الجهة بالـ GPS">${ic('pin', 13)} موقع الجهة (GPS)</button>
       <span class="gchips" id="geoBox">${geoBoxHtml()}</span></div>
     <div class="vsecs">
-    ${sec('الأقسام والأشخاص', 'vnP', `
-      <p class="hint" style="margin:0 0 8px">الأقسام جوه الجهة، مثلاً: المعمل المرجعي، مركز الأجهزة الطبية، المكتب الفني. كل قسم ليه أشخاصه.</p>
+    ${sec('الأقسام والأشخاص (اختياري)', 'vnP', `
+      <p class="hint" style="margin:0 0 8px">لو الجهة عميل: الأقسام جواها، مثلاً المعمل المرجعي أو المكتب الفني، وكل قسم ليه أشخاصه. وللمشاوير العادية (استلام أوراق، توصيل جهاز…) سيبها فاضية.</p>
       <div class="vadd"><input class="inp" name="deptIn" list="dl-vplaces" placeholder="اسم القسم" data-add="vfAddDept">
         <button type="button" class="btn sm" data-act="vfAddDept" aria-label="إضافة قسم">+</button></div>
-      <div id="vfDepts"></div>`, true)}
+      <div id="vfDepts"></div>`, !!(S.vf.depts.length || S.vf.people.length))}
     ${sec('المهمات', 'vnT', `
       <div id="vfTasks"></div>
       <div class="vadd"><input class="inp" name="taskIn" placeholder="مهمة تانية…" data-add="vfAddTask">
@@ -670,7 +670,7 @@ function openVisitSheet(o = {}) {
     <div class="sheet-actions">
       <button class="btn pri block" type="submit">حفظ</button>
       ${v && v.followUp && !v.done ? `<button class="btn block" type="button" data-act="vDone">${ic('check', 18)} تمت المتابعة</button>` : ''}
-      ${v ? `<button class="btn block" type="button" data-act="vSame">${ic('plus', 18)} مهمة جديدة لنفس العميل</button>
+      ${v ? `<button class="btn block" type="button" data-act="vSame">${ic('plus', 18)} مهمة جديدة لنفس الجهة</button>
       <button class="btn danger block" type="button" data-act="vDel">${ic('trash', 18)} حذف</button>` : ''}
     </div>
   </form>`);
@@ -725,7 +725,7 @@ function saveVisit() {
     places: names, depts: cloneDepts(F.depts), tasks: F.tasks.map(t => ({ k: t.k, note: (t.note || '').trim(), done: !!t.done })), people: F.people, result: g('result') || (g('resultText') ? 'other' : ''), resultText: (g('result') === 'other' || !g('result')) ? g('resultText') : '',
     note: g('note'), pending: g('pending'), next: g('next'), followUp: g('followUp'), date: g('date') || today(), time: g('time') || nowHM(), kind: KINDS[g('kind')] ? g('kind') : 'visit' };
   d.geo = d.kind === 'visit' ? (S.vGeo || null) : null;   // المكان بس للزيارة الميدانية
-  if (!d.client) return toast('اكتب اسم العميل أو الجهة');
+  if (!d.client) return toast('اكتب الجهة أو المكان (مثلاً: موقف السلام)');
   const uid = S.user.uid, editing = S.editVisit, old = editing ? S.visits.find(x => x.id === editing) : null;
   const id = editing || api.newVisitId(uid);
   api.saveVisit(uid, id, { ...d, done: old?.done || false, ts: old?.ts || Date.now() })
@@ -760,12 +760,12 @@ function visitsHtml(d) {
     </div>
     <div class="p-info"><span>الموظف: <b>${esc(d.employee || '—')}</b></span>
       <span>${multi ? `الفترة: من <b>${dmy(d.start)}</b> إلى <b>${dmy(d.end)}</b>` : `التاريخ: <b>${dmy(d.start)}</b>`}</span></div>
-    <div class="p-chips"><span class="p-chip">إجمالي المهام: ${d.count}</span>${kchips}<span class="p-chip">عملاء مختلفين: ${d.clients}</span>${chips}</div>
+    <div class="p-chips"><span class="p-chip">إجمالي المهام: ${d.count}</span>${kchips}<span class="p-chip">جهات مختلفة: ${d.clients}</span>${chips}</div>
     <div class="p-title">تفاصيل المهام والزيارات</div>
-    <table class="p-table"><thead><tr><th>م</th><th>الوقت / النوع</th><th>العميل / المكان</th><th>الشخص</th><th>الغرض</th><th>النتيجة</th><th>ملاحظات</th></tr></thead>
+    <table class="p-table"><thead><tr><th>م</th><th>الوقت / النوع</th><th>الجهة / المكان</th><th>الشخص</th><th>الغرض</th><th>النتيجة</th><th>ملاحظات</th></tr></thead>
       <tbody>${rows || '<tr><td colspan="7">لا توجد مهام</td></tr>'}</tbody></table>
     ${follow.length ? `<div class="p-title">الخطوات الجاية والمتابعات</div>
-    <table class="p-table"><thead><tr><th>العميل</th><th>الخطوة الجاية</th><th>موعد المتابعة</th></tr></thead>
+    <table class="p-table"><thead><tr><th>الجهة</th><th>الخطوة الجاية</th><th>موعد المتابعة</th></tr></thead>
       <tbody>${follow.map(v => `<tr><td>${esc(v.client)}</td><td>${esc(v.next)}</td><td>${v.followUp ? dmy(v.followUp) : '—'}</td></tr>`).join('')}</tbody></table>` : ''}
   </div>`;
 }
@@ -776,7 +776,7 @@ function visitsWa(d) {
   if (d.employee) L.push(`الموظف: ${d.employee}`);
   L.push(multi ? `الفترة: ${dmy(d.start)} إلى ${dmy(d.end)}` : `التاريخ: ${dmy(d.start)}`);
   const kp = Object.keys(KINDS).filter(k => d.byKind?.[k]).map(k => `${d.byKind[k]} ${KINDS[k]}`).join(' · ');
-  L.push(`عدد المهام: ${d.count}${kp ? ` (${kp})` : ''} — عملاء مختلفين: ${d.clients}`, '');
+  L.push(`عدد المهام: ${d.count}${kp ? ` (${kp})` : ''} — جهات مختلفة: ${d.clients}`, '');
   const WHO = { visit: 'قابلت', call: 'كلمت', wa: 'راسلت', other: 'مع' };
   d.items.forEach((v, k) => {
     L.push(`${k + 1}) ${multi ? dm(v.date) + ' ' : ''}${v.time || ''} — ${kindOf(v) === 'visit' ? '' : `[${kindLabel(v)}] `}*${v.client}*${v.place ? ` (${v.place})` : ''}`);
@@ -799,7 +799,7 @@ function visitsWa(d) {
 
 function visitsCsv(d) {
   const q = v => '"' + String(v ?? '').replace(/"/g, '""') + '"';
-  const rows = [['التاريخ', 'الوقت', 'النوع', 'العميل', 'المكان', 'الشخص', 'المهمات', 'النتيجة', 'ملاحظات', 'اتعلمت', 'الخطوة الجاية', 'موعد المتابعة', 'الموقع']];
+  const rows = [['التاريخ', 'الوقت', 'النوع', 'الجهة / العميل', 'المكان', 'الشخص', 'المهمات', 'النتيجة', 'ملاحظات', 'اتعلمت', 'الخطوة الجاية', 'موعد المتابعة', 'الموقع']];
   d.items.forEach(v => rows.push([dmy(v.date), v.time, kindLabel(v), v.client, v.place, v.person, vTasks(v).map(taskText).join('؛ '), resLabel(v), v.note, v.pending || '', v.next, v.followUp ? dmy(v.followUp) : '', v.geo ? mapUrl(v.geo) : '']));
   return '﻿' + rows.map(r => r.map(q).join(',')).join('\r\n');
 }
@@ -1051,7 +1051,7 @@ async function repExport() {
     const sum = [['الموظف', 'مشاوير', 'مواصلات', 'إفطار', 'مصروفات أخرى', 'إجمالي المصروفات', 'زيارات', 'صفقات تمت', 'أيام العمل', 'إجازات رسمية', 'مرضي', 'إجازة اعتيادية', 'مشاوير/مأموريات', 'سفر', 'أيام بدون نشاط']];
     const six = [['الموظف', ...months.map(ymLabel)]];
     const mov = [['الموظف', 'التاريخ', 'النوع', 'من', 'إلى', 'البند', 'المبلغ', 'ملاحظات']];
-    const vis = [['الموظف', 'التاريخ', 'الوقت', 'النوع', 'العميل', 'المكان', 'الشخص', 'المهمات', 'النتيجة', 'ملاحظات', 'اتعلمت', 'الخطوة الجاية', 'الموقع']];
+    const vis = [['الموظف', 'التاريخ', 'الوقت', 'النوع', 'الجهة / العميل', 'المكان', 'الشخص', 'المهمات', 'النتيجة', 'ملاحظات', 'اتعلمت', 'الخطوة الجاية', 'الموقع']];
     const T = Array(15).fill(0);
     for (const r of rows) {
       const c = r.cur.st;
@@ -1096,7 +1096,7 @@ async function backupXlsx() {
     const st = [['رقم الكشف', 'من', 'إلى', 'المصروفات', 'الرصيد النهائي', 'الحالة']];
     [...b.settlements].sort((a, c) => (a.number || 0) - (c.number || 0)).forEach(s =>
       st.push([s.number, dmy(s.start), dmy(s.end), s.spent, s.closing, s.status === 'approved' ? 'معتمد' : 'منتظر']));
-    const vi = [['التاريخ', 'الوقت', 'النوع', 'العميل', 'المكان', 'الشخص', 'المهمات', 'النتيجة', 'ملاحظات', 'اتعلمت', 'الخطوة الجاية', 'موعد المتابعة', 'الموقع']];
+    const vi = [['التاريخ', 'الوقت', 'النوع', 'الجهة / العميل', 'المكان', 'الشخص', 'المهمات', 'النتيجة', 'ملاحظات', 'اتعلمت', 'الخطوة الجاية', 'موعد المتابعة', 'الموقع']];
     [...b.visits].sort((a, c) => (a.date || '').localeCompare(c.date || '')).forEach(v =>
       vi.push([dmy(v.date), v.time || '', kindLabel(v), v.client || '', v.place || '', v.person || '', v.purpose || '', resLabel(v),
         v.note || '', v.pending || '', v.next || '', v.followUp ? dmy(v.followUp) : '', v.geo ? mapUrl(v.geo) : '']));
