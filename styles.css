@@ -218,6 +218,9 @@ textarea.inp{min-height:66px;resize:none}
 .datebar .inp{flex:1;text-align:center;min-height:46px}
 .flip{transform:scaleX(-1)}
 .reschips{display:flex;flex-wrap:wrap;gap:8px;margin-top:2px}
+.reschips.taskchips{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:8px}
+.reschips.taskchips .chip{justify-content:center;padding:8px 6px}
+.reschips.reschips-sm .chip{padding:7px 11px;font-size:13.5px}
 .sumchips{display:flex;flex-wrap:wrap;gap:6px;margin:12px 2px 0}
 .sumchips .pill{margin:0;padding:3px 11px;font-size:12.5px}
 .p-chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:12px}

@@ -1,7 +1,7 @@
 // عهدة كيم تيك — الإصدار 2
 import { configured, api } from './fb.js';
 
-const APP_V = '2.14.0';
+const APP_V = '2.14.1';
 const ADMIN_EMAILS = ['mahmoudabdelaalaboalsaoud@gmail.com']; // للعرض فقط — الحماية الفعلية في firestore.rules
 
 /* ============ أدوات صغيرة ============ */
@@ -494,7 +494,7 @@ function vfHolFlush() {
 /* ============ الزيارات (تقرير النشاط اليومي) ============ */
 const RESULTS = { interested: 'مهتم', quote: 'طلب عرض سعر', won: 'تم البيع', later: 'مؤجل', lost: 'غير مهتم', other: 'أخرى' };
 // اسم النتيجة: لو «أخرى» بنعرض اللي اتكتب بإيدك
-const resLabel = v => v.result === 'other' ? (v.resultText || RESULTS.other) : (RESULTS[v.result] || '');
+const resLabel = v => v.result === 'other' ? (v.resultText || RESULTS.other) : ((RESULTS[v.result] || '') + (RESULTS[v.result] && v.resultText ? ' — ' + v.resultText : ''));
 // نوع المهمة: الزيارة واحدة من المهام، وفيه اتصال هاتفي وواتساب ومهام تانية — القديم بدون kind = زيارة
 const KINDS = { visit: 'زيارة', call: 'اتصال هاتفي', wa: 'واتساب', other: 'مهمة أخرى' };
 const kindOf = v => KINDS[v.kind] ? v.kind : 'visit';
@@ -568,7 +568,8 @@ function visitsView() {
 }
 
 /* --- زيارة متعددة: جهة + أقسام (لكل قسم أشخاصه) + مهمات (بيرجع للحقول النصية القديمة عشان التقارير) --- */
-const TASK_KINDS = [...new Set(['استلام أوراق', 'تسليم أوراق', 'توصيل جهاز', 'استلام جهاز', 'تقديم أوراق', 'سحب أجهزة', 'متابعة مستحقات', 'صيانة جهاز', 'إنهاء إجراءات', 'شراء / توريد', 'تنسيق موعد', 'استفسار', ...PURPOSES])];
+// ٣ أنواع بس — التفاصيل (استلمت إيه / سلّمت إيه) بتتكتب في خانة التفاصيل جنب كل مهمة
+const TASK_KINDS = ['استلام', 'تسليم', 'متابعة'];
 const ROLES = ['مدير مشتريات', 'عميد الكلية', 'مدير معمل', 'مسؤول معمل', 'محاسب', 'مهندس صيانة'];
 const vPlaces = v => Array.isArray(v.places) ? v.places : (v.place ? [v.place] : []);
 const vTasks = v => Array.isArray(v.tasks) ? v.tasks : (v.purpose ? [{ k: v.purpose, note: '', done: false }] : []);
@@ -596,7 +597,7 @@ function vfRefresh() {
   set('vfDepts', F.depts.map((d, i) => card(d.name, i, d.people, true)).join('') + card('أشخاص من الجهة (بدون قسم)', -1, F.people, false));
   $$('.vdept').forEach(c => { const k = keep[c.dataset.di]; if (k) { c.querySelector('[data-f=n]').value = k[0]; c.querySelector('[data-f=r]').value = k[1]; } });
   const on = new Set(F.tasks.map(t => t.k));
-  set('vfTasks', `<div class="reschips">${TASK_KINDS.map(k => `<button type="button" class="chip ${on.has(k) ? 'on' : ''}" data-act="vfKind" data-k="${esc(k)}">${esc(k)}</button>`).join('')}</div>` +
+  set('vfTasks', `<div class="reschips taskchips">${TASK_KINDS.map(k => `<button type="button" class="chip ${on.has(k) ? 'on' : ''}" data-act="vfKind" data-k="${esc(k)}">${esc(k)}</button>`).join('')}</div>` +
     F.tasks.map((t, i) => `<div class="vtask ${t.done ? 'done' : ''}">
       <button type="button" class="vck" data-act="vfDone" data-i="${i}" aria-label="تمت">${t.done ? ic('check', 16) : ''}</button>
       <b>${esc(t.k)}</b>
@@ -654,10 +655,10 @@ function openVisitSheet(o = {}) {
       <div class="vadd"><input class="inp" name="taskIn" placeholder="مهمة تانية…" data-add="vfAddTask">
         <button type="button" class="btn sm" data-act="vfAddTask" aria-label="إضافة مهمة">+</button></div>`, true)}
     ${sec('النتيجة والملاحظات', 'vnR', `
-      <div class="fld" style="margin-top:0"><span>النتيجة</span><div class="reschips">${Object.entries(RESULTS).map(([k, l]) =>
+      <div class="fld" style="margin-top:0"><span>النتيجة</span><div class="reschips reschips-sm">${Object.entries(RESULTS).filter(([k]) => k !== 'other').map(([k, l]) =>
         `<button type="button" class="chip ${d.result === k ? 'on' : ''}" data-act="vRes" data-r="${k}">${l}</button>`).join('')}</div>
-        <input type="hidden" name="result" value="${esc(d.result)}">
-        <input class="inp" name="resultText" value="${esc(d.resultText)}" placeholder="اكتب النتيجة بكلامك (مثلاً: هيرجعوا لنا بعد الميزانية)" style="margin-top:8px" ${d.result === 'other' ? '' : 'hidden'}></div>
+        <input type="hidden" name="result" value="${esc(d.result === 'other' ? '' : d.result)}">
+        <input class="inp" name="resultText" value="${esc(d.resultText)}" placeholder="أو اكتب النتيجة بكلامك (مثلاً: تم الاستلام)" style="margin-top:8px"></div>
       <label class="fld"><span>ملاحظات</span><textarea class="inp" name="note" rows="2" placeholder="اللي اتقال / اتفقتوا عليه">${esc(d.note)}</textarea></label>
       <label class="fld"><span>حاجات اتعلمتها</span><textarea class="inp" name="pending" rows="2" placeholder="معلومات جديدة عرفتها من الزيارة دي (منافسين، ميزانية، قرارات…)">${esc(d.pending)}</textarea></label>`, true)}
     ${sec('المتابعة', 'vnF', `
@@ -722,7 +723,7 @@ function saveVisit() {
   const F = S.vf;
   const names = F.depts.map(x => x.name);
   const d = { client: g('client'), place: names.join('، '), person: personStr(F), purpose: F.tasks.map(t => t.k).join('، '),
-    places: names, depts: cloneDepts(F.depts), tasks: F.tasks.map(t => ({ k: t.k, note: (t.note || '').trim(), done: !!t.done })), people: F.people, result: g('result') || (g('resultText') ? 'other' : ''), resultText: (g('result') === 'other' || !g('result')) ? g('resultText') : '',
+    places: names, depts: cloneDepts(F.depts), tasks: F.tasks.map(t => ({ k: t.k, note: (t.note || '').trim(), done: !!t.done })), people: F.people, result: g('result') || (g('resultText') ? 'other' : ''), resultText: g('resultText'),
     note: g('note'), pending: g('pending'), next: g('next'), followUp: g('followUp'), date: g('date') || today(), time: g('time') || nowHM(), kind: KINDS[g('kind')] ? g('kind') : 'visit' };
   d.geo = d.kind === 'visit' ? (S.vGeo || null) : null;   // المكان بس للزيارة الميدانية
   if (!d.client) return toast('اكتب الجهة أو المكان (مثلاً: موقف السلام)');
@@ -1727,9 +1728,7 @@ const ACTIONS = {
   vRes: el => {
     const f = $('#visitForm'), inp = f.querySelector('[name=result]'), k = el.dataset.r;
     inp.value = inp.value === k ? '' : k;
-    $$('.reschips .chip', f).forEach(b => b.classList.toggle('on', b.dataset.r === inp.value));
-    const t = f.querySelector('[name=resultText]'); t.hidden = inp.value !== 'other';
-    if (inp.value === 'other') t.focus();
+    $$('.reschips-sm .chip', f).forEach(b => b.classList.toggle('on', b.dataset.r === inp.value));
   },
   vDay: el => { S.vDate = addDays(vSel(), +el.dataset.d); render(); },
   vToday: () => { S.vDate = ''; render(); },
