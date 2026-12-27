@@ -1,7 +1,7 @@
 // عهدة كيم تيك — الإصدار 2
 import { configured, api } from './fb.js';
 
-const APP_V = '2.15.0';
+const APP_V = '2.15.1';
 const ADMIN_EMAILS = ['mahmoudabdelaalaboalsaoud@gmail.com']; // للعرض فقط — الحماية الفعلية في firestore.rules
 
 /* ============ أدوات صغيرة ============ */
@@ -598,8 +598,8 @@ function vfRefresh() {
       <button type="button" class="btn sm" data-act="vfAddPerson" aria-label="إضافة شخص">+ إضافة</button></div></div>`;
   set('vfDepts', F.depts.map((d, i) => card(d.name, i, d.people, true)).join('') + card('أشخاص من الجهة (بدون قسم)', -1, F.people, false));
   $$('.vdept').forEach(c => { const k = keep[c.dataset.di]; if (k) ['n', 'r', 't'].forEach((f, i) => { c.querySelector(`[data-f=${f}]`).value = k[i]; }); });
-  const on = new Set(F.tasks.map(t => t.k));
-  set('vfTasks', `<div class="reschips taskchips">${TASK_KINDS.map(k => `<button type="button" class="chip ${on.has(k) ? 'on' : ''}" data-act="vfKind" data-k="${esc(k)}">${esc(k)}</button>`).join('')}</div>` +
+  const on = {}; F.tasks.forEach(t => { on[t.k] = (on[t.k] || 0) + 1; });
+  set('vfTasks', `<div class="reschips taskchips">${TASK_KINDS.map(k => `<button type="button" class="chip ${on[k] ? 'on' : ''}" data-act="vfKind" data-k="${esc(k)}">${esc(k)}${on[k] > 1 ? ' ×' + on[k] : ''}</button>`).join('')}</div>` +
     F.tasks.map((t, i) => `<div class="vtask ${t.done ? 'done' : ''}">
       <button type="button" class="vck" data-act="vfDone" data-i="${i}" aria-label="تمت">${t.done ? ic('check', 16) : ''}</button>
       <b>${esc(t.k)}</b>
@@ -1720,10 +1720,11 @@ const ACTIONS = {
   },
   vfDelP: el => { const di = +el.dataset.di; (di < 0 ? S.vf.people : S.vf.depts[di].people).splice(+el.dataset.i, 1); vfRefresh(); },
   vfDelDept: el => { S.vf.depts.splice(+el.dataset.i, 1); vfRefresh(); },
+  // كل ضغطة بتضيف مهمة جديدة من النوع ده (ممكن تسليمين أو استلامين في نفس الزيارة) — والحذف من ✕ جنب المهمة
   vfKind: el => {
-    const k = el.dataset.k, i = S.vf.tasks.findIndex(t => t.k === k);
-    if (i >= 0) S.vf.tasks.splice(i, 1); else S.vf.tasks.push({ k, note: '', done: false });
+    S.vf.tasks.push({ k: el.dataset.k, note: '', done: false });
     vfRefresh();
+    $(`#visitForm [data-ti="${S.vf.tasks.length - 1}"]`)?.focus();
   },
   vfDone: el => { const t = S.vf.tasks[+el.dataset.i]; if (t) t.done = !t.done; vfRefresh(); },
   vfDel: el => { S.vf[el.dataset.w]?.splice(+el.dataset.i, 1); vfRefresh(); },
