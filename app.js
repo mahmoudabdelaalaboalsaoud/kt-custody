@@ -1,7 +1,7 @@
 // عهدة كيم تيك — الإصدار 2
 import { configured, api } from './fb.js';
 
-const APP_V = '2.15.1';
+const APP_V = '2.16.0';
 const ADMIN_EMAILS = ['mahmoudabdelaalaboalsaoud@gmail.com']; // للعرض فقط — الحماية الفعلية في firestore.rules
 
 /* ============ أدوات صغيرة ============ */
@@ -93,7 +93,8 @@ const S = {
   isAdmin: false, adminSel: null, admin: { state: 'idle', users: [], at: 0, err: '' },
   installEvt: null, profSynced: false, work: {}, days: [], dayT: null, wk: null,
   vPage: 'list', plans: {}, problems: {}, planWeek: '', probF: 'open', vPlan: null, planEdit: null, probId: null,
-  clients: {}, cF: 'all', cQ: '', cKey: ''
+  clients: {}, cF: 'all', cQ: '', cKey: '',
+  learned: {}, lrnLoaded: false, lrnQ: '', lrnId: ''
 };
 const cfgOf = s => ({ ...DEF, ...(s || {}) });
 const cfg = () => cfgOf(S.settings);
@@ -628,7 +629,7 @@ function openVisitSheet(o = {}) {
   S.vGeo = v?.geo || o.geo || null;
   S.vf = { depts: cloneDepts(vDepts(v || o)), tasks: vTasks(v || {}).map(t => ({ ...t })), people: vPeople(v || o).map(p => ({ ...p })) };
   const d = {
-    client: v?.client ?? o.client ?? '', result: v?.result ?? '', resultText: v?.resultText ?? '', note: v?.note ?? '', pending: v?.pending ?? '', next: v?.next ?? '', followUp: v?.followUp ?? '',
+    client: v?.client ?? o.client ?? '', result: v?.result ?? '', resultText: v?.resultText ?? '', note: v?.note ?? '', learn: v ? (S.learned['l' + v.id]?.text ?? v.pending ?? '') : '', next: v?.next ?? '', followUp: v?.followUp ?? '',
     date: v?.date || vSel(), time: v?.time || nowHM(), kind: v ? kindOf(v) : (KINDS[o.kind] ? o.kind : 'visit')
   };
   d.ctype = clientTypeOf(d.client);
@@ -666,7 +667,7 @@ function openVisitSheet(o = {}) {
         <input type="hidden" name="result" value="${esc(d.result === 'other' ? '' : d.result)}">
         <input class="inp" name="resultText" value="${esc(d.resultText)}" placeholder="أو اكتب النتيجة بكلامك (مثلاً: تم الاستلام)" style="margin-top:8px"></div>
       <label class="fld"><span>ملاحظات</span><textarea class="inp" name="note" rows="2" placeholder="اللي اتقال / اتفقتوا عليه">${esc(d.note)}</textarea></label>
-      <label class="fld"><span>حاجات اتعلمتها</span><textarea class="inp" name="pending" rows="2" placeholder="معلومات جديدة عرفتها من الزيارة دي (منافسين، ميزانية، قرارات…)">${esc(d.pending)}</textarea></label>`, true)}
+      <label class="fld"><span>🔒 حاجات اتعلمتها <em class="mut" style="font-style:normal;font-weight:500">(خاصة بيك — مش بتظهر في أي تقرير ولا للإدارة)</em></span><textarea class="inp" name="learn" rows="2" placeholder="معلومات جديدة عرفتها من الزيارة دي (منافسين، ميزانية، قرارات…)">${esc(d.learn)}</textarea></label>`, true)}
     ${sec('المتابعة', 'vnF', `
       <label class="fld" style="margin-top:0"><span>الخطوة الجاية</span><input class="inp" name="next" value="${esc(d.next)}" placeholder="مثلاً: أبعت عرض سعر"></label>
       <label class="fld"><span>موعد المتابعة</span><input class="inp" type="date" name="followUp" value="${esc(d.followUp)}"></label>`, !!(d.next || d.followUp))}
@@ -731,7 +732,7 @@ function saveVisit() {
   const names = F.depts.map(x => x.name);
   const d = { client: g('client'), place: names.join('، '), person: personStr(F), purpose: F.tasks.map(t => t.k).join('، '),
     places: names, depts: cloneDepts(F.depts), tasks: F.tasks.map(t => ({ k: t.k, note: (t.note || '').trim(), done: !!t.done })), people: F.people, result: g('result') || (g('resultText') ? 'other' : ''), resultText: g('resultText'),
-    note: g('note'), pending: g('pending'), next: g('next'), followUp: g('followUp'), date: g('date') || today(), time: g('time') || nowHM(), kind: KINDS[g('kind')] ? g('kind') : 'visit' };
+    note: g('note'), next: g('next'), followUp: g('followUp'), date: g('date') || today(), time: g('time') || nowHM(), kind: KINDS[g('kind')] ? g('kind') : 'visit' };
   d.geo = d.kind === 'visit' ? (S.vGeo || null) : null;   // المكان بس للزيارة الميدانية
   if (!d.client) return toast('اكتب الجهة أو المكان (مثلاً: موقف السلام)');
   const ct = g('ctype') === 'supplier' ? 'supplier' : 'client';
@@ -740,6 +741,7 @@ function saveVisit() {
   const id = editing || api.newVisitId(uid);
   api.saveVisit(uid, id, { ...d, done: old?.done || false, ts: old?.ts || Date.now() })
     .catch(e => toast('تعذر الحفظ: ' + (e.code || e.message)));
+  saveLearnFor(id, g('learn'), d);   // «اتعلمت» بتروح الدفتر الخاص بس — مش جوه مستند الزيارة
   if (!editing) { if (S.vPlan) markPlanDone(S.vPlan, id); else autoMatchPlan(d, id); }
   S.vPlan = null;
   requestClose();
@@ -759,7 +761,7 @@ function visitsHtml(d) {
   const multi = d.start !== d.end;
   const rows = d.items.map((v, k) => `<tr><td>${k + 1}</td><td>${multi ? dm(v.date) + ' ' : ''}${esc(v.time || '')}<br><small><b>${esc(kindLabel(v))}</b></small></td>
     <td><b>${esc(v.client)}</b>${v.place ? '<br>' + esc(v.place) : ''}${v.geo ? `<br><a href="${mapUrl(v.geo)}" style="color:#0f766e">موقع مسجّل</a>` : ''}</td><td>${esc(v.person)}</td><td>${vTasks(v).map(t => esc(taskText(t))).join('<br>') || esc(v.purpose || '')}</td>
-    <td>${esc(resLabel(v) || '—')}</td><td>${esc(v.note)}${v.pending ? '<br><b>اتعلمت:</b> ' + esc(v.pending) : ''}</td></tr>`).join('');
+    <td>${esc(resLabel(v) || '—')}</td><td>${esc(v.note)}</td></tr>`).join('');
   const chips = Object.keys(RESULTS).filter(k => d.byRes[k]).map(k => `<span class="p-chip">${RESULTS[k]}: ${d.byRes[k]}</span>`).join('');
   const kchips = Object.keys(KINDS).filter(k => d.byKind?.[k]).map(k => `<span class="p-chip">${KINDS[k]}: ${d.byKind[k]}</span>`).join('');
   const follow = d.follow.filter(v => v.next || v.followUp);
@@ -796,7 +798,6 @@ function visitsWa(d) {
     else if (v.purpose) L.push(`   الغرض: ${v.purpose}`);
     if (v.result) L.push(`   النتيجة: ${resLabel(v)}`);
     if (v.note) L.push(`   ملاحظات: ${v.note}`);
-    if (v.pending) L.push(`   اتعلمت: ${v.pending}`);
     if (v.geo) L.push(`   الموقع: ${mapUrl(v.geo)}`);
     L.push('');
   });
@@ -809,8 +810,8 @@ function visitsWa(d) {
 
 function visitsCsv(d) {
   const q = v => '"' + String(v ?? '').replace(/"/g, '""') + '"';
-  const rows = [['التاريخ', 'الوقت', 'النوع', 'الجهة / العميل', 'المكان', 'الشخص', 'المهمات', 'النتيجة', 'ملاحظات', 'اتعلمت', 'الخطوة الجاية', 'موعد المتابعة', 'الموقع']];
-  d.items.forEach(v => rows.push([dmy(v.date), v.time, kindLabel(v), v.client, v.place, v.person, vTasks(v).map(taskText).join('؛ '), resLabel(v), v.note, v.pending || '', v.next, v.followUp ? dmy(v.followUp) : '', v.geo ? mapUrl(v.geo) : '']));
+  const rows = [['التاريخ', 'الوقت', 'النوع', 'الجهة / العميل', 'المكان', 'الشخص', 'المهمات', 'النتيجة', 'ملاحظات', 'الخطوة الجاية', 'موعد المتابعة', 'الموقع']];
+  d.items.forEach(v => rows.push([dmy(v.date), v.time, kindLabel(v), v.client, v.place, v.person, vTasks(v).map(taskText).join('؛ '), resLabel(v), v.note, v.next, v.followUp ? dmy(v.followUp) : '', v.geo ? mapUrl(v.geo) : '']));
   return '﻿' + rows.map(r => r.map(q).join(',')).join('\r\n');
 }
 
@@ -1061,7 +1062,7 @@ async function repExport() {
     const sum = [['الموظف', 'مشاوير', 'مواصلات', 'إفطار', 'مصروفات أخرى', 'إجمالي المصروفات', 'زيارات', 'صفقات تمت', 'أيام العمل', 'إجازات رسمية', 'مرضي', 'إجازة اعتيادية', 'مشاوير/مأموريات', 'سفر', 'أيام بدون نشاط']];
     const six = [['الموظف', ...months.map(ymLabel)]];
     const mov = [['الموظف', 'التاريخ', 'النوع', 'من', 'إلى', 'البند', 'المبلغ', 'ملاحظات']];
-    const vis = [['الموظف', 'التاريخ', 'الوقت', 'النوع', 'الجهة / العميل', 'المكان', 'الشخص', 'المهمات', 'النتيجة', 'ملاحظات', 'اتعلمت', 'الخطوة الجاية', 'الموقع']];
+    const vis = [['الموظف', 'التاريخ', 'الوقت', 'النوع', 'الجهة / العميل', 'المكان', 'الشخص', 'المهمات', 'النتيجة', 'ملاحظات', 'الخطوة الجاية', 'الموقع']];
     const T = Array(15).fill(0);
     for (const r of rows) {
       const c = r.cur.st;
@@ -1071,7 +1072,7 @@ async function repExport() {
       six.push([r.name, ...r.per.map(p => p.st.spent)]);
       [...r.cur.es].sort(byAsc).forEach(e => { if (e.type !== 'custody') mov.push([r.name, dmy(e.date), TYPES[e.type]?.label || e.type, e.from || '', e.to || '', e.title || '', Number(e.amount) || 0, e.note || '']); });
       [...r.cur.vs].sort((a, b) => (a.date + (a.time || '')).localeCompare(b.date + (b.time || '')))
-        .forEach(v => vis.push([r.name, dmy(v.date), v.time || '', kindLabel(v), v.client || '', v.place || '', v.person || '', v.purpose || '', resLabel(v), v.note || '', v.pending || '', v.next || '', v.geo ? mapUrl(v.geo) : '']));
+        .forEach(v => vis.push([r.name, dmy(v.date), v.time || '', kindLabel(v), v.client || '', v.place || '', v.person || '', v.purpose || '', resLabel(v), v.note || '', v.next || '', v.geo ? mapUrl(v.geo) : '']));
     }
     sum.push(['الإجمالي', ...T.slice(1).map(round2)]);
     six.push(['الإجمالي', ...months.map((_, i) => round2(rows.reduce((s, r) => s + r.per[i].st.spent, 0)))]);
@@ -1106,10 +1107,10 @@ async function backupXlsx() {
     const st = [['رقم الكشف', 'من', 'إلى', 'المصروفات', 'الرصيد النهائي', 'الحالة']];
     [...b.settlements].sort((a, c) => (a.number || 0) - (c.number || 0)).forEach(s =>
       st.push([s.number, dmy(s.start), dmy(s.end), s.spent, s.closing, s.status === 'approved' ? 'معتمد' : 'منتظر']));
-    const vi = [['التاريخ', 'الوقت', 'النوع', 'الجهة / العميل', 'المكان', 'الشخص', 'المهمات', 'النتيجة', 'ملاحظات', 'اتعلمت', 'الخطوة الجاية', 'موعد المتابعة', 'الموقع']];
+    const vi = [['التاريخ', 'الوقت', 'النوع', 'الجهة / العميل', 'المكان', 'الشخص', 'المهمات', 'النتيجة', 'ملاحظات', 'الخطوة الجاية', 'موعد المتابعة', 'الموقع']];
     [...b.visits].sort((a, c) => (a.date || '').localeCompare(c.date || '')).forEach(v =>
       vi.push([dmy(v.date), v.time || '', kindLabel(v), v.client || '', v.place || '', v.person || '', v.purpose || '', resLabel(v),
-        v.note || '', v.pending || '', v.next || '', v.followUp ? dmy(v.followUp) : '', v.geo ? mapUrl(v.geo) : '']));
+        v.note || '', v.next || '', v.followUp ? dmy(v.followUp) : '', v.geo ? mapUrl(v.geo) : '']));
     await xlsxDownload(bkName('xlsx'), [['الحركات', ent, [12, 12, 16, 16, 16, 10, 30, 10, 10]], ['الكشوف', st, [10, 12, 12, 12, 14, 10]], ['المهام والزيارات', vi, [12, 8, 12, 20, 20, 18, 16, 14, 30, 24, 12, 40]]]);
     toast('اتحفظت نسخة Excel ✓');
   } catch (e) { toast('تعذر عمل النسخة: ' + (e.message || e.code || e)); }
@@ -1125,16 +1126,23 @@ async function restoreFile(file) {
     const visits = (j.visits || []).filter(x => !bad(x) && !haveV.has(x.id));
     const missing = (src, have) => Object.fromEntries(Object.entries(src && typeof src === 'object' ? src : {}).filter(([k]) => !(k in (have || {}))));
     const plans = missing(j.plans, cur.plans), problems = missing(j.problems, cur.problems), clients = missing(j.clients, cur.clients);
-    S.restore = { entries, visits, plans, problems, clients };
+    // «اتعلمت» القديمة جوه الزيارات (نسخ قبل 2.16) بتتحوّل للدفتر الخاص وبتتشال من الزيارة
+    const learned = missing(j.learned, cur.learned);
+    visits.forEach(v => {
+      const t = typeof v.pending === 'string' ? v.pending.trim() : '';
+      if (t && !learned['l' + v.id] && !cur.learned?.['l' + v.id]) learned['l' + v.id] = { id: 'l' + v.id, text: t, date: v.date || today(), client: v.client || '', vid: v.id, ts: v.ts || Date.now() };
+      delete v.pending;
+    });
+    S.restore = { entries, visits, plans, problems, clients, learned };
     showSheet(`
     <div class="sheet-h"><b>استرجاع نسخة احتياطية</b><button class="icon-btn" data-act="closeSheet" aria-label="إغلاق">${ic('x')}</button></div>
     <div class="line"><span>تاريخ النسخة</span><span>${j.exportedAt ? dmyTs(j.exportedAt) : '—'}</span></div>
     <div class="line"><span>حركات ناقصة هتتضاف</span><b>${entries.length}</b></div>
     <div class="line"><span>زيارات ناقصة هتتضاف</span><b>${visits.length}</b></div>
-    <div class="line"><span>أسابيع خطة ومشاكل وعملاء ناقصة</span><b>${Object.keys(plans).length + Object.keys(problems).length + Object.keys(clients).length}</b></div>
+    <div class="line"><span>أسابيع خطة ومشاكل وعملاء وحاجات اتعلمتها ناقصة</span><b>${Object.keys(plans).length + Object.keys(problems).length + Object.keys(clients).length + Object.keys(learned).length}</b></div>
     <p class="hint">بيتضاف بس اللي مش موجود عندك — مفيش حاجة موجودة بتتغيّر أو بتتمسح. الكشوف المعتمدة مش بترجع.</p>
     <div class="sheet-actions">
-      <button class="btn pri block" data-act="restoreGo" ${entries.length + visits.length + Object.keys(plans).length + Object.keys(problems).length + Object.keys(clients).length ? '' : 'disabled'}>${ic('check', 20)} استرجاع</button>
+      <button class="btn pri block" data-act="restoreGo" ${entries.length + visits.length + Object.keys(plans).length + Object.keys(problems).length + Object.keys(clients).length + Object.keys(learned).length ? '' : 'disabled'}>${ic('check', 20)} استرجاع</button>
       <button class="btn block" data-act="closeSheet">إلغاء</button>
     </div>`);
   } catch (e) { toast(e instanceof SyntaxError ? 'الملف مش صالح' : (e.message || 'تعذر قراءة الملف'), null, 3500); }
@@ -1490,6 +1498,7 @@ function openSettings() {
         <button type="button" class="link" data-act="syncnow">مزامنة الآن</button></div>
       <p class="hint" style="margin-top:4px">${esc(syncLine)}</p>
     </div>
+    <button type="button" class="tile" style="margin-top:14px;width:100%" data-act="lrnOpen"><span class="ib">${ic('list', 24)}</span><span><b>🔒 حاجات اتعلمتها</b><small>${lrnList().length ? lrnList().length + ' بند · ' : ''}دفتر خاص بيك — مش بيظهر في أي تقرير ولا للإدارة</small></span></button>
     <label class="chk"><input type="checkbox" name="autoGeo" ${c.autoGeo ? 'checked' : ''}><span>تسجيل موقع الزيارة تلقائي عند فتح زيارة جديدة</span></label>
     <div class="card" style="margin-top:10px;padding:12px 14px">
       <div class="line" style="padding:0"><b>نسخة احتياطية</b></div>
@@ -1618,8 +1627,8 @@ const ACTIONS = {
     if (!S.online) return toast('الاسترجاع محتاج إنترنت');
     S.restore = null; requestClose(); toast('جارٍ الاسترجاع…');
     try {
-      await api.restoreDocs(S.user.uid, r.entries, r.visits, r.plans, r.problems, r.clients);
-      toast(`اتسترجع ${r.entries.length + r.visits.length + Object.keys(r.plans || {}).length + Object.keys(r.problems || {}).length + Object.keys(r.clients || {}).length} عنصر ✓`, null, 3200);
+      await api.restoreDocs(S.user.uid, r.entries, r.visits, r.plans, r.problems, r.clients, r.learned);
+      toast(`اتسترجع ${r.entries.length + r.visits.length + Object.keys(r.plans || {}).length + Object.keys(r.problems || {}).length + Object.keys(r.clients || {}).length + Object.keys(r.learned || {}).length} عنصر ✓`, null, 3200);
     }
     catch (e) { toast('تعذر الاسترجاع: ' + (e.code || e.message), null, 3500); }
   },
@@ -1811,6 +1820,14 @@ const ACTIONS = {
     requestClose(); renderSoon(); toast('اتمسحت ✓');
   },
   cXlsx: () => clientsXlsx(),
+  /* --- حاجات اتعلمتها (خاص) --- */
+  lrnOpen: () => openLearnSheet(),
+  lrnAdd: () => openLearnForm(''),
+  lrnEdit: el => openLearnForm(el.dataset.id),
+  lrnDel: () => {
+    const x = S.learned[S.lrnId]; if (!x || !confirm('تمسح البند ده؟')) return;
+    dropLearn(x.id); openLearnSheet(); toast('اتمسح ✓');
+  },
   /* --- الخطة الأسبوعية --- */
   vPage: el =>{ S.vPage = el.dataset.p; render(); },
   goPage: el => { S.tab = 'visits'; S.vPage = el.dataset.p; render(); window.scrollTo(0, 0); },
@@ -1970,6 +1987,7 @@ document.addEventListener('submit', ev => {
   else if (id === 'visitForm') saveVisit();
   else if (id === 'dayForm') saveDayForm();
   else if (id === 'clientForm') saveClientForm();
+  else if (id === 'learnForm') saveLearnForm();
   else if (id === 'planForm') savePlanForm();
   else if (id === 'probForm') saveProbForm();
   else if (id === 'probUpdForm') {
@@ -1990,6 +2008,7 @@ document.addEventListener('submit', ev => {
 document.addEventListener('input', ev => {
   const t = ev.target;
   if (t.id === 'cSearch') { S.cQ = t.value; const l = $('#cList'); if (l) l.innerHTML = clientsListHtml(); return; }
+  if (t.id === 'lSearch') { S.lrnQ = t.value; const l = $('#lList'); if (l) l.innerHTML = lrnListHtml(); return; }
   if (t.dataset && t.dataset.ti !== undefined && S.vf?.tasks[+t.dataset.ti]) S.vf.tasks[+t.dataset.ti].note = t.value;
 });
 document.addEventListener('keydown', ev => {
@@ -2478,6 +2497,85 @@ async function clientsXlsx() {
   } catch (e) { toast('تعذر التصدير: ' + (e.message || e), null, 3500); }
 }
 
+/* ============ حاجات اتعلمتها (دفتر خاص بالموظف) ============ */
+// مستند meta/learned: صاحب الحساب بس يقراه (قواعد فايربيس بتمنع الأدمن)، ومش جوه مستند الزيارة علشان
+// ما يطلعش في أي تقرير أو واتساب أو Excel. اللي اتكتب من نموذج مهمة id بتاعه 'l'+id المهمة، والباقي كتبته بإيدك.
+const lrnList = () => Object.values(S.learned || {}).filter(x => x && x.text)
+  .sort((a, b) => (b.date || '').localeCompare(a.date || '') || (b.ts || 0) - (a.ts || 0));
+function putLearn(item) {
+  S.learned = { ...S.learned, [item.id]: item };
+  api.mergeMeta(S.user.uid, 'learned', { [item.id]: item }).catch(e => toast('تعذر الحفظ: ' + (e.code || e.message)));
+  renderSoon();
+}
+function dropLearn(id) {
+  const rest = { ...S.learned }; delete rest[id]; S.learned = rest;
+  api.mergeMeta(S.user.uid, 'learned', { [id]: api.delKey() }).catch(e => toast('تعذر المسح: ' + (e.code || e.message)));
+  renderSoon();
+}
+// من نموذج المهمة: بيكتب أو يعدّل أو يمسح بند الدفتر الخاص بالمهمة دي
+function saveLearnFor(vid, text, d) {
+  const key = 'l' + vid, old = S.learned[key];
+  if (text) {
+    if (old && old.text === text && old.client === d.client && old.date === d.date) return;
+    putLearn({ id: key, text, date: d.date, client: d.client, vid, ts: old?.ts || Date.now() });
+  } else if (old) dropLearn(key);
+}
+// نقل «اتعلمت» القديمة (كانت محفوظة جوه الزيارة) للدفتر الخاص وشيلها من مستند الزيارة — مرة واحدة لكل زيارة
+const lrnMoved = new Set();
+function migrateLearned() {
+  if (!S.user || !S.lrnLoaded) return;
+  S.visits.forEach(v => {
+    const t = typeof v.pending === 'string' ? v.pending.trim() : '';
+    if (!('pending' in v) || lrnMoved.has(v.id)) return;
+    lrnMoved.add(v.id);
+    if (t && !S.learned['l' + v.id]) putLearn({ id: 'l' + v.id, text: t, date: v.date || today(), client: v.client || '', vid: v.id, ts: v.ts || Date.now() });
+    api.stripPending(S.user.uid, v.id).catch(() => lrnMoved.delete(v.id));
+  });
+}
+function lrnListHtml() {
+  const q = S.lrnQ.trim().toLowerCase(), all = lrnList();
+  const list = all.filter(x => !q || x.text.toLowerCase().includes(q) || String(x.client || '').toLowerCase().includes(q));
+  return list.length ? `<div class="list">${list.map(x => `<button class="row" data-act="lrnEdit" data-id="${esc(x.id)}">
+      <span class="mid"><b>${esc(x.text)}</b><small>${esc([x.date ? dmy(x.date) : '', x.client].filter(Boolean).join(' · '))}</small></span></button>`).join('')}</div>`
+    : `<div class="empty">${ic('list', 40)}<div>${all.length ? 'مفيش نتايج' : 'لسه مفيش حاجات — بتتسجل من خانة «اتعلمتها» في أي مهمة، أو ضيف بنفسك'}</div></div>`;
+}
+function openLearnSheet() {
+  S.lrnQ = '';
+  showSheet(`
+  <div class="sheet-h"><b>🔒 حاجات اتعلمتها</b><button class="icon-btn" data-act="closeSheet" aria-label="إغلاق">${ic('x')}</button></div>
+  <p class="hint" style="margin:0 0 8px">دفتر خاص بيك: مش بيظهر في أي تقرير أو تصدير، ولا بتقدر الإدارة تشوفه.</p>
+  <button class="btn pri block" data-act="lrnAdd">${ic('plus', 20)} حاجة جديدة</button>
+  <input class="inp" id="lSearch" type="search" style="margin-top:10px" placeholder="ابحث في اللي اتعلمته…" autocomplete="off">
+  <div id="lList" style="margin-top:10px">${lrnListHtml()}</div>`);
+}
+function openLearnForm(id) {
+  const x = id ? S.learned[id] : null;
+  if (id && !x) return;
+  S.lrnId = id || '';
+  showSheet(`
+  <div class="sheet-h"><b>${x ? 'تعديل' : 'حاجة جديدة'}</b><button class="icon-btn" data-act="closeSheet" aria-label="إغلاق">${ic('x')}</button></div>
+  <form id="learnForm" autocomplete="off" novalidate>
+    <label class="fld" style="margin-top:0"><span>اتعلمت إيه؟</span><textarea class="inp" name="text" rows="5" placeholder="معلومة جديدة عرفتها (منافسين، ميزانية، قرارات، أسعار…)">${esc(x?.text || '')}</textarea></label>
+    <label class="fld"><span>الجهة (اختياري)</span><input class="inp" name="client" list="dl-lclients" value="${esc(x?.client || '')}"></label>
+    <label class="fld"><span>التاريخ</span><input class="inp" type="date" name="date" value="${esc(x?.date || today())}"></label>
+    <datalist id="dl-lclients">${clientNames().slice(0, 150).map(p => `<option value="${esc(p)}">`).join('')}</datalist>
+    <div class="sheet-actions">
+      <button class="btn pri block" type="submit">حفظ</button>
+      ${x ? `<button class="btn danger block" type="button" data-act="lrnDel">${ic('trash', 18)} مسح</button>` : ''}
+      <button class="btn block" type="button" data-act="lrnOpen">رجوع للقائمة</button>
+    </div>
+  </form>`);
+  if (!x) setTimeout(() => $('#learnForm [name=text]')?.focus(), 80);
+}
+function saveLearnForm() {
+  const f = $('#learnForm'), g = n => (f.querySelector(`[name=${n}]`)?.value || '').trim();
+  const text = g('text');
+  if (!text) return toast('اكتب اللي اتعلمته');
+  const old = S.lrnId ? S.learned[S.lrnId] : null, id = old?.id || 'm' + gid();
+  putLearn({ ...(old || {}), id, text, client: g('client'), date: g('date') || today(), ts: old?.ts || Date.now() });
+  openLearnSheet(); toast('اتحفظ ✓');
+}
+
 /* ============ تشغيل ============ */
 let unsubs = [];
 const watchErr = e => {
@@ -2495,12 +2593,18 @@ function startWatchers(uid) {
     }, watchErr),
     api.watchEntries(uid, (list, info) => { S.entries = list; noteSync('e', info); S.err = ''; renderSoon(); }, watchErr),
     api.watchSettlements(uid, (list, info) => { S.settlements = list; noteSync('c', info); renderSoon(); }, watchErr),
-    api.watchVisits(uid, (list, info) => { S.visits = list; noteSync('v', info); renderSoon(); }, watchErr),
+    api.watchVisits(uid, (list, info) => { S.visits = list; noteSync('v', info); migrateLearned(); renderSoon(); }, watchErr),
     api.watchWork(w => { S.work = w; renderSoon(); }, e => console.warn('work', e)),
     api.watchDays(uid, list => { S.days = list; renderSoon(); }, e => console.warn('days', e)),
     api.watchMeta(uid, 'plans', d => { S.plans = d; renderSoon(); }, e => console.warn('plans', e)),
     api.watchMeta(uid, 'problems', d => { S.problems = d; renderSoon(); }, e => console.warn('problems', e)),
-    api.watchMeta(uid, 'clients', d => { S.clients = d; renderSoon(); }, e => console.warn('clients', e))
+    api.watchMeta(uid, 'clients', d => { S.clients = d; renderSoon(); }, e => console.warn('clients', e)),
+    // الدفتر الخاص: النقل من الزيارات القديمة بيستنى أول نسخة مؤكدة من السيرفر علشان ما نكتبش فوق حاجة موجودة
+    api.watchMeta(uid, 'learned', (d, info) => {
+      S.learned = d; if (!info?.cache) S.lrnLoaded = true;
+      migrateLearned(); renderSoon();
+      const l = $('#lList'); if (l) l.innerHTML = lrnListHtml();
+    }, e => console.warn('learned', e))
   ];
 }
 function stopWatchers() {
@@ -2509,6 +2613,7 @@ function stopWatchers() {
   S.sync = { e: false, s: false, c: false, v: false }; S.visits = []; S.isAdmin = false; S.adminSel = null;
   S.work = {}; S.days = []; S.dayT = null; S.wk = null;
   S.plans = {}; S.problems = {}; S.planWeek = ''; S.vPage = 'list'; S.vPlan = null; S.clients = {}; S.cF = 'all'; S.cQ = ''; S.cKey = '';
+  S.learned = {}; S.lrnLoaded = false; S.lrnQ = ''; S.lrnId = ''; lrnMoved.clear();
   S.admin = { state: 'idle', users: [], at: 0, err: '' }; S.profSynced = false;
   S.rep = { state: 'idle', ym: '', users: [], at: 0, err: '' }; S.adminPage = 'home';
 }

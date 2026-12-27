@@ -71,6 +71,8 @@ if (configured) {
     newVisitId: uid => F.doc(col(uid, 'visits')).id,
     saveVisit: (uid, id, data) => F.setDoc(F.doc(col(uid, 'visits'), id), data),
     removeVisit: (uid, id) => F.deleteDoc(F.doc(col(uid, 'visits'), id)),
+    // نقل «اتعلمت» القديمة من مستند الزيارة (اللي الأدمن بيقراه) لدفتر خاص: بنشيل الحقل بس
+    stripPending: (uid, id) => F.setDoc(F.doc(col(uid, 'visits'), id), { pending: F.deleteField() }, { merge: true }),
 
     // جدول العمل (إعداد عام: الأدمن بيكتب والكل بيقرا) + أيام المرضي/الإجازات لكل موظف
     watchWork: (cb, onErr) => F.onSnapshot(F.doc(db, 'config', 'work'), s => cb(s.exists() ? s.data() : {}), onErr),
@@ -167,16 +169,19 @@ if (configured) {
     /* ---------- نسخة احتياطية ---------- */
     backupAll: async uid => {
       const mref = id => F.doc(db, 'users', uid, 'meta', id);
-      const [e, s, v, st, pl, pb, cl] = await Promise.all([
+      const [e, s, v, st, pl, pb, cl, ln] = await Promise.all([
         F.getDocs(col(uid, 'entries')), F.getDocs(col(uid, 'settlements')),
         F.getDocs(col(uid, 'visits')), F.getDoc(settingsRef(uid)),
-        F.getDoc(mref('plans')).catch(() => null), F.getDoc(mref('problems')).catch(() => null), F.getDoc(mref('clients')).catch(() => null)
+        F.getDoc(mref('plans')).catch(() => null), F.getDoc(mref('problems')).catch(() => null), F.getDoc(mref('clients')).catch(() => null),
+        F.getDoc(mref('learned')).catch(() => null)
       ]);
       return { entries: e.docs.map(plain), settlements: s.docs.map(plain), visits: v.docs.map(plain), settings: st.exists() ? st.data() : {},
-        plans: pl && pl.exists() ? pl.data() : {}, problems: pb && pb.exists() ? pb.data() : {}, clients: cl && cl.exists() ? cl.data() : {} };
+        plans: pl && pl.exists() ? pl.data() : {}, problems: pb && pb.exists() ? pb.data() : {}, clients: cl && cl.exists() ? cl.data() : {},
+        learned: ln && ln.exists() ? ln.data() : {} };
     },
     // استرجاع: بيكتب بس المستندات الناقصة (الكشوف مش بترجع لأنها محمية)
-    restoreDocs: async (uid, entries, visits, plans, problems, clients) => {
+    restoreDocs: async (uid, entries, visits, plans, problems, clients, learned) => {
+      if (learned && Object.keys(learned).length) await F.setDoc(F.doc(db, 'users', uid, 'meta', 'learned'), learned, { merge: true });
       if (plans && Object.keys(plans).length) await F.setDoc(F.doc(db, 'users', uid, 'meta', 'plans'), plans, { merge: true });
       if (problems && Object.keys(problems).length) await F.setDoc(F.doc(db, 'users', uid, 'meta', 'problems'), problems, { merge: true });
       if (clients && Object.keys(clients).length) await F.setDoc(F.doc(db, 'users', uid, 'meta', 'clients'), clients, { merge: true });

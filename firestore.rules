@@ -45,8 +45,9 @@ service cloud.firestore {
         allow read, write: if signedIn() && (request.auth.uid == uid || isAdmin());
       }
 
+      // meta/learned = دفتر «تعلّمت» الخاص بالموظف: صاحبه بس يقراه (حتى الأدمن مايقدرش)
       match /meta/{id} {
-        allow read: if signedIn() && (request.auth.uid == uid || isAdmin());
+        allow read: if signedIn() && (request.auth.uid == uid || (isAdmin() && id != 'learned'));
         allow write: if signedIn() && request.auth.uid == uid;
       }
 

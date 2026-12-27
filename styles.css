@@ -419,4 +419,6 @@ textarea.inp{min-height:66px;resize:none}
 .cph bdi{font-weight:700;font-size:13.5px}
 .cbtn{display:inline-grid;place-items:center;width:34px;height:34px;border-radius:50%;background:var(--pri-soft);color:var(--pri)}
 .cbtn.wa{background:color-mix(in srgb,#25d366 18%,transparent);color:#16a34a}
-#cList .row .mid b{white-space:normal;overflow:visible;text-overflow:clip}
+#cList .row .mid b,#lList .row .mid b{white-space:normal;overflow:visible;text-overflow:clip}
+#lList .row{align-items:flex-start;text-align:start}
+#lList .row .mid b{font-weight:600;line-height:1.5;display:block;white-space:pre-wrap}
