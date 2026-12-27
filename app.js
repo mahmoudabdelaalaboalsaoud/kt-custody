@@ -1,7 +1,7 @@
 // عهدة كيم تيك — الإصدار 2
 import { configured, api } from './fb.js';
 
-const APP_V = '2.14.1';
+const APP_V = '2.15.0';
 const ADMIN_EMAILS = ['mahmoudabdelaalaboalsaoud@gmail.com']; // للعرض فقط — الحماية الفعلية في firestore.rules
 
 /* ============ أدوات صغيرة ============ */
@@ -92,7 +92,8 @@ const S = {
   err: '', editId: null, stmt: null, settling: false,
   isAdmin: false, adminSel: null, admin: { state: 'idle', users: [], at: 0, err: '' },
   installEvt: null, profSynced: false, work: {}, days: [], dayT: null, wk: null,
-  vPage: 'list', plans: {}, problems: {}, planWeek: '', probF: 'open', vPlan: null, planEdit: null, probId: null
+  vPage: 'list', plans: {}, problems: {}, planWeek: '', probF: 'open', vPlan: null, planEdit: null, probId: null,
+  clients: {}, cF: 'all', cQ: '', cKey: ''
 };
 const cfgOf = s => ({ ...DEF, ...(s || {}) });
 const cfg = () => cfgOf(S.settings);
@@ -191,9 +192,9 @@ function loginView() {
 
 function mainView() {
   const c = cfg();
-  const tabs = [['home', 'الرئيسية', 'home'], ['log', 'السجل', 'list'], ['visits', 'المهام', 'pin'], ['settle', 'التصفية', 'receipt']];
+  const tabs = [['home', 'الرئيسية', 'home'], ['log', 'السجل', 'list'], ['visits', 'المهام', 'pin'], ['clients', 'العملاء', 'users'], ['settle', 'التصفية', 'receipt']];
   if (S.isAdmin) tabs.push(['admin', 'الإدارة', 'shield']);
-  const body = S.tab === 'log' ? logView() : S.tab === 'visits' ? tasksView() : S.tab === 'settle' ? settleView()
+  const body = S.tab === 'log' ? logView() : S.tab === 'visits' ? tasksView() : S.tab === 'clients' ? clientsView() : S.tab === 'settle' ? settleView()
     : S.tab === 'admin' && S.isAdmin ? adminView() : homeView();
   return `
   <header class="top"><div class="wrap">
@@ -203,7 +204,7 @@ function mainView() {
     <button class="icon-btn" data-act="settings" aria-label="الإعدادات">${ic('sliders', 20)}</button>
   </div></header>
   <main class="content wrap">${S.err ? `<div class="notice bad">${esc(S.err)}</div>` : ''}${body}</main>
-  ${S.tab === 'log' || S.tab === 'visits' ? `<button class="fab" data-act="${S.tab === 'visits' ? ({ plan: 'pAddFab', prob: 'pbAdd' }[S.vPage] || 'vAdd') : 'add'}" data-type="trip" aria-label="إضافة">${ic('plus', 28)}</button>` : ''}
+  ${S.tab === 'log' || S.tab === 'visits' || S.tab === 'clients' ? `<button class="fab" data-act="${S.tab === 'clients' ? 'cAdd' : S.tab === 'visits' ? ({ plan: 'pAddFab', prob: 'pbAdd' }[S.vPage] || 'vAdd') : 'add'}" data-type="trip" aria-label="إضافة">${ic('plus', 28)}</button>` : ''}
   <nav class="tabs"><div class="wrap" style="--n:${tabs.length}">${tabs.map(([k, l, i]) =>
     `<button data-act="tab" data-tab="${k}" class="${S.tab === k ? 'on' : ''}"><span class="p">${ic(i, 22)}</span><span>${l}</span></button>`).join('')}</div></nav>`;
 }
@@ -585,17 +586,18 @@ const taskText = t => `${t.done ? '✓ ' : ''}${t.k}${t.note ? ': ' + t.note : '
 function vfRefresh() {
   const F = S.vf; if (!F) return;
   const keep = {};   // اللي اتكتب في خانات الأشخاص ولسه ما اتضافش
-  $$('.vdept').forEach(c => { keep[c.dataset.di] = [c.querySelector('[data-f=n]').value, c.querySelector('[data-f=r]').value]; });
+  $$('.vdept').forEach(c => { keep[c.dataset.di] = ['n', 'r', 't'].map(k => c.querySelector(`[data-f=${k}]`).value); });
   const set = (id, h) => { const el = $('#' + id); if (el) el.innerHTML = h; };
-  const chip = (p, di, pi) => `<span class="vchip"><bdi>${esc(p.n)}</bdi>${p.r ? `<em>${esc(p.r)}</em>` : ''}<button type="button" data-act="vfDelP" data-di="${di}" data-i="${pi}" aria-label="حذف">✕</button></span>`;
+  const chip = (p, di, pi) => `<span class="vchip"><bdi>${esc(p.n)}</bdi>${p.r ? `<em>${esc(p.r)}</em>` : ''}${p.t ? `<em dir="ltr">${esc(p.t)}</em>` : ''}<button type="button" data-act="vfDelP" data-di="${di}" data-i="${pi}" aria-label="حذف">✕</button></span>`;
   const card = (title, di, people, removable) => `<div class="vdept" data-di="${di}">
     <div class="vdh"><b>${esc(title)}</b>${removable ? `<button type="button" class="x" data-act="vfDelDept" data-i="${di}" aria-label="حذف القسم">✕</button>` : ''}</div>
     <div class="vchips">${people.map((p, pi) => chip(p, di, pi)).join('')}</div>
-    <div class="vadd"><input class="inp" data-f="n" placeholder="اسم الشخص" data-add="vfAddPerson">
+    <div class="vadd vadd3"><input class="inp" data-f="n" placeholder="اسم الشخص" data-add="vfAddPerson">
       <input class="inp" data-f="r" list="dl-roles" placeholder="الوظيفة" data-add="vfAddPerson">
-      <button type="button" class="btn sm" data-act="vfAddPerson" aria-label="إضافة شخص">+</button></div></div>`;
+      <input class="inp" data-f="t" type="tel" inputmode="tel" dir="ltr" placeholder="رقم الهاتف (اختياري)" data-add="vfAddPerson">
+      <button type="button" class="btn sm" data-act="vfAddPerson" aria-label="إضافة شخص">+ إضافة</button></div></div>`;
   set('vfDepts', F.depts.map((d, i) => card(d.name, i, d.people, true)).join('') + card('أشخاص من الجهة (بدون قسم)', -1, F.people, false));
-  $$('.vdept').forEach(c => { const k = keep[c.dataset.di]; if (k) { c.querySelector('[data-f=n]').value = k[0]; c.querySelector('[data-f=r]').value = k[1]; } });
+  $$('.vdept').forEach(c => { const k = keep[c.dataset.di]; if (k) ['n', 'r', 't'].forEach((f, i) => { c.querySelector(`[data-f=${f}]`).value = k[i]; }); });
   const on = new Set(F.tasks.map(t => t.k));
   set('vfTasks', `<div class="reschips taskchips">${TASK_KINDS.map(k => `<button type="button" class="chip ${on.has(k) ? 'on' : ''}" data-act="vfKind" data-k="${esc(k)}">${esc(k)}</button>`).join('')}</div>` +
     F.tasks.map((t, i) => `<div class="vtask ${t.done ? 'done' : ''}">
@@ -613,8 +615,8 @@ function vfFlush() {
   const dn = val('deptIn'); if (dn && !F.depts.some(d => d.name === dn)) F.depts.push({ name: dn, people: [] });
   const t = val('taskIn'); if (t && !F.tasks.some(x => x.k === t)) F.tasks.push({ k: t, note: '', done: false });
   $$('.vdept', f).forEach(c => {
-    const n = c.querySelector('[data-f=n]').value.trim(), r = c.querySelector('[data-f=r]').value.trim(), di = +c.dataset.di;
-    if (n) (di < 0 ? F.people : F.depts[di].people).push({ n, r });
+    const n = c.querySelector('[data-f=n]').value.trim(), r = c.querySelector('[data-f=r]').value.trim(), t = c.querySelector('[data-f=t]').value.trim(), di = +c.dataset.di;
+    if (n) (di < 0 ? F.people : F.depts[di].people).push(t ? { n, r, t } : { n, r });
   });
 }
 
@@ -629,8 +631,9 @@ function openVisitSheet(o = {}) {
     client: v?.client ?? o.client ?? '', result: v?.result ?? '', resultText: v?.resultText ?? '', note: v?.note ?? '', pending: v?.pending ?? '', next: v?.next ?? '', followUp: v?.followUp ?? '',
     date: v?.date || vSel(), time: v?.time || nowHM(), kind: v ? kindOf(v) : (KINDS[o.kind] ? o.kind : 'visit')
   };
-  const sec = (title, n, body, open) => `<details class="vsec" ${open ? 'open' : ''}><summary><span>${title}</span><em id="${n}"></em></summary><div class="vbody">${body}</div></details>`;
-  const uniq = k => [...new Set(S.visits.map(x => x[k]).filter(Boolean))].slice(0, 80);
+  d.ctype = clientTypeOf(d.client);
+  const sec =(title, n, body, open) => `<details class="vsec" ${open ? 'open' : ''}><summary><span>${title}</span><em id="${n}"></em></summary><div class="vbody">${body}</div></details>`;
+  const uniq = () => clientNames().slice(0, 150);
   showSheet(`
   <div class="sheet-h"><b>${v ? 'تعديل مهمة' : 'مهمة جديدة'}</b><button class="icon-btn" data-act="closeSheet" aria-label="إغلاق">${ic('x')}</button></div>
   <form id="visitForm" autocomplete="off" novalidate>
@@ -642,6 +645,9 @@ function openVisitSheet(o = {}) {
       <label class="fld" style="margin-top:4px"><span>الوقت</span><input class="inp" type="time" name="time" value="${esc(d.time)}"></label>
     </div>
     <label class="fld"><span>الجهة / المكان</span><input class="inp" name="client" list="dl-clients" value="${esc(d.client)}" placeholder="عميل أو أي مكان — مثلاً: مستشفى عين شمس · موقف السلام · مكتب الشحن"></label>
+    <div class="reschips ctypechips" style="margin:8px 0 0"><span class="ctlbl">التصنيف</span>${Object.entries(CTYPES).map(([k, l]) =>
+      `<button type="button" class="chip ${d.ctype === k ? 'on' : ''}" data-act="cType" data-k="${k}">${l}</button>`).join('')}</div>
+    <input type="hidden" name="ctype" value="${d.ctype}">
     <div class="georow" id="geoRow" style="${d.kind === 'visit' ? '' : 'display:none'}"><button type="button" class="gps-pill" data-act="geoGet" aria-label="تحديد موقع الجهة بالـ GPS">${ic('pin', 13)} موقع الجهة (GPS)</button>
       <span class="gchips" id="geoBox">${geoBoxHtml()}</span></div>
     <div class="vsecs">
@@ -665,7 +671,7 @@ function openVisitSheet(o = {}) {
       <label class="fld" style="margin-top:0"><span>الخطوة الجاية</span><input class="inp" name="next" value="${esc(d.next)}" placeholder="مثلاً: أبعت عرض سعر"></label>
       <label class="fld"><span>موعد المتابعة</span><input class="inp" type="date" name="followUp" value="${esc(d.followUp)}"></label>`, !!(d.next || d.followUp))}
     </div>
-    <datalist id="dl-clients">${uniq('client').map(p => `<option value="${esc(p)}">`).join('')}</datalist>
+    <datalist id="dl-clients">${uniq().map(p =>`<option value="${esc(p)}">`).join('')}</datalist>
     <datalist id="dl-vplaces">${[...new Set(S.visits.flatMap(x => vDepts(x).map(d => d.name)))].slice(0, 80).map(p => `<option value="${esc(p)}">`).join('')}</datalist>
     <datalist id="dl-roles">${[...new Set([...ROLES, ...S.visits.flatMap(x => [...vPeople(x), ...vDepts(x).flatMap(d => d.people || [])].map(p => p.r))].filter(Boolean))].map(p => `<option value="${esc(p)}">`).join('')}</datalist>
     <div class="sheet-actions">
@@ -683,6 +689,7 @@ function openVisitSheet(o = {}) {
 // لما تختار عميل متسجل قبل كده يملّى الأقسام وأشخاصها وموقعه لوحده
 function fillFromClient(name) {
   const f = $('#visitForm'); if (!f || !name || !S.vf) return;
+  if (clientKey(name) in (S.clients || {}) || S.visits.some(v => clientKey(v.client) === clientKey(name))) setCType(clientTypeOf(name));
   const last = S.visits.find(v => v.client === name); if (!last) return;
   if (!S.vf.depts.length && !S.vf.people.length) {
     S.vf.depts = cloneDepts(vDepts(last)); S.vf.people = vPeople(last).map(p => ({ ...p })); vfRefresh();
@@ -727,6 +734,8 @@ function saveVisit() {
     note: g('note'), pending: g('pending'), next: g('next'), followUp: g('followUp'), date: g('date') || today(), time: g('time') || nowHM(), kind: KINDS[g('kind')] ? g('kind') : 'visit' };
   d.geo = d.kind === 'visit' ? (S.vGeo || null) : null;   // المكان بس للزيارة الميدانية
   if (!d.client) return toast('اكتب الجهة أو المكان (مثلاً: موقف السلام)');
+  const ct = g('ctype') === 'supplier' ? 'supplier' : 'client';
+  if (ct !== clientTypeOf(d.client)) saveClientRec(d.client, { type: ct });
   const uid = S.user.uid, editing = S.editVisit, old = editing ? S.visits.find(x => x.id === editing) : null;
   const id = editing || api.newVisitId(uid);
   api.saveVisit(uid, id, { ...d, done: old?.done || false, ts: old?.ts || Date.now() })
@@ -1115,17 +1124,17 @@ async function restoreFile(file) {
     const entries = j.entries.filter(x => !bad(x) && !haveE.has(x.id));
     const visits = (j.visits || []).filter(x => !bad(x) && !haveV.has(x.id));
     const missing = (src, have) => Object.fromEntries(Object.entries(src && typeof src === 'object' ? src : {}).filter(([k]) => !(k in (have || {}))));
-    const plans = missing(j.plans, cur.plans), problems = missing(j.problems, cur.problems);
-    S.restore = { entries, visits, plans, problems };
+    const plans = missing(j.plans, cur.plans), problems = missing(j.problems, cur.problems), clients = missing(j.clients, cur.clients);
+    S.restore = { entries, visits, plans, problems, clients };
     showSheet(`
     <div class="sheet-h"><b>استرجاع نسخة احتياطية</b><button class="icon-btn" data-act="closeSheet" aria-label="إغلاق">${ic('x')}</button></div>
     <div class="line"><span>تاريخ النسخة</span><span>${j.exportedAt ? dmyTs(j.exportedAt) : '—'}</span></div>
     <div class="line"><span>حركات ناقصة هتتضاف</span><b>${entries.length}</b></div>
     <div class="line"><span>زيارات ناقصة هتتضاف</span><b>${visits.length}</b></div>
-    <div class="line"><span>أسابيع خطة ومشاكل ناقصة</span><b>${Object.keys(plans).length + Object.keys(problems).length}</b></div>
+    <div class="line"><span>أسابيع خطة ومشاكل وعملاء ناقصة</span><b>${Object.keys(plans).length + Object.keys(problems).length + Object.keys(clients).length}</b></div>
     <p class="hint">بيتضاف بس اللي مش موجود عندك — مفيش حاجة موجودة بتتغيّر أو بتتمسح. الكشوف المعتمدة مش بترجع.</p>
     <div class="sheet-actions">
-      <button class="btn pri block" data-act="restoreGo" ${entries.length + visits.length + Object.keys(plans).length + Object.keys(problems).length ? '' : 'disabled'}>${ic('check', 20)} استرجاع</button>
+      <button class="btn pri block" data-act="restoreGo" ${entries.length + visits.length + Object.keys(plans).length + Object.keys(problems).length + Object.keys(clients).length ? '' : 'disabled'}>${ic('check', 20)} استرجاع</button>
       <button class="btn block" data-act="closeSheet">إلغاء</button>
     </div>`);
   } catch (e) { toast(e instanceof SyntaxError ? 'الملف مش صالح' : (e.message || 'تعذر قراءة الملف'), null, 3500); }
@@ -1609,8 +1618,8 @@ const ACTIONS = {
     if (!S.online) return toast('الاسترجاع محتاج إنترنت');
     S.restore = null; requestClose(); toast('جارٍ الاسترجاع…');
     try {
-      await api.restoreDocs(S.user.uid, r.entries, r.visits, r.plans, r.problems);
-      toast(`اتسترجع ${r.entries.length + r.visits.length + Object.keys(r.plans || {}).length + Object.keys(r.problems || {}).length} عنصر ✓`, null, 3200);
+      await api.restoreDocs(S.user.uid, r.entries, r.visits, r.plans, r.problems, r.clients);
+      toast(`اتسترجع ${r.entries.length + r.visits.length + Object.keys(r.plans || {}).length + Object.keys(r.problems || {}).length + Object.keys(r.clients || {}).length} عنصر ✓`, null, 3200);
     }
     catch (e) { toast('تعذر الاسترجاع: ' + (e.code || e.message), null, 3500); }
   },
@@ -1705,9 +1714,9 @@ const ACTIONS = {
     i.value = ''; vfRefresh(); i.focus();
   },
   vfAddPerson: el => {
-    const c = el.closest('.vdept'), n = c.querySelector('[data-f=n]'), r = c.querySelector('[data-f=r]'), di = +c.dataset.di;
-    if (n.value.trim()) (di < 0 ? S.vf.people : S.vf.depts[di].people).push({ n: n.value.trim(), r: r.value.trim() });
-    n.value = ''; r.value = ''; vfRefresh(); $(`.vdept[data-di="${di}"] [data-f=n]`)?.focus();
+    const c = el.closest('.vdept'), n = c.querySelector('[data-f=n]'), r = c.querySelector('[data-f=r]'), t = c.querySelector('[data-f=t]'), di = +c.dataset.di;
+    if (n.value.trim()) (di < 0 ? S.vf.people : S.vf.depts[di].people).push(t.value.trim() ? { n: n.value.trim(), r: r.value.trim(), t: t.value.trim() } : { n: n.value.trim(), r: r.value.trim() });
+    n.value = ''; r.value = ''; t.value = ''; vfRefresh(); $(`.vdept[data-di="${di}"] [data-f=n]`)?.focus();
   },
   vfDelP: el => { const di = +el.dataset.di; (di < 0 ? S.vf.people : S.vf.depts[di].people).splice(+el.dataset.i, 1); vfRefresh(); },
   vfDelDept: el => { S.vf.depts.splice(+el.dataset.i, 1); vfRefresh(); },
@@ -1781,8 +1790,28 @@ const ACTIONS = {
     f.querySelector('[name=a]').value = r === 'day' ? t : r === 'week' ? addDays(t, -6) : t.slice(0, 8) + '01';
     f.querySelector('[name=b]').value = t;
   },
+  /* --- العملاء والموردين --- */
+  cType: el => setCType(el.dataset.k),
+  cF: el => { S.cF = el.dataset.f; render(); },
+  cOpen: el => openClientSheet(el.dataset.k),
+  cAdd: () => openClientForm(''),
+  cEdit: () => openClientForm(S.cKey),
+  cNew: () => { const c = clientList().find(x => x.key === S.cKey); if (c) openVisitSheet({ client: c.name, depts: c.last ? vDepts(c.last) : [], people: c.last ? vPeople(c.last) : [], geo: c.last?.geo || null }); },
+  cSetType: el => { const c = clientList().find(x => x.key === S.cKey); if (!c || c.type === el.dataset.t) return; saveClientRec(c.name, { type: el.dataset.t }); openClientSheet(S.cKey); },
+  cFormType: el => {
+    const f = $('#clientForm'); f.querySelector('[name=type]').value = el.dataset.k;
+    $$('.ctform .chip', f).forEach(b => b.classList.toggle('on', b === el));
+  },
+  cDel: () => {
+    const c = clientList().find(x => x.key === S.cKey); if (!c || !c.rec) return;
+    if (!confirm('تمسح بيانات العميل (التصنيف والهاتف والملاحظات)؟ مهامه وزياراته هتفضل زي ما هي.')) return;
+    const rest = { ...S.clients }; delete rest[c.key]; S.clients = rest;
+    api.mergeMeta(S.user.uid, 'clients', { [c.key]: api.delKey() }).catch(e => toast('تعذر المسح: ' + (e.code || e.message)));
+    requestClose(); renderSoon(); toast('اتمسحت ✓');
+  },
+  cXlsx: () => clientsXlsx(),
   /* --- الخطة الأسبوعية --- */
-  vPage: el => { S.vPage = el.dataset.p; render(); },
+  vPage: el =>{ S.vPage = el.dataset.p; render(); },
   goPage: el => { S.tab = 'visits'; S.vPage = el.dataset.p; render(); window.scrollTo(0, 0); },
   pWeek: el => { const n = weekStart(addDays(planKey(), 7 * +el.dataset.d)); S.planWeek = n === weekStart(today()) ? '' : n; render(); },
   pThis: () => { S.planWeek = ''; render(); },
@@ -1939,6 +1968,7 @@ document.addEventListener('submit', ev => {
   else if (id === 'settingsForm') saveSettings();
   else if (id === 'visitForm') saveVisit();
   else if (id === 'dayForm') saveDayForm();
+  else if (id === 'clientForm') saveClientForm();
   else if (id === 'planForm') savePlanForm();
   else if (id === 'probForm') saveProbForm();
   else if (id === 'probUpdForm') {
@@ -1958,6 +1988,7 @@ document.addEventListener('submit', ev => {
 // ملاحظات المهام بتتحفظ في الحالة أول بأول، وEnter في خانات الإضافة بيضيف بدل ما يحفظ الزيارة
 document.addEventListener('input', ev => {
   const t = ev.target;
+  if (t.id === 'cSearch') { S.cQ = t.value; const l = $('#cList'); if (l) l.innerHTML = clientsListHtml(); return; }
   if (t.dataset && t.dataset.ti !== undefined && S.vf?.tasks[+t.dataset.ti]) S.vf.tasks[+t.dataset.ti].note = t.value;
 });
 document.addEventListener('keydown', ev => {
@@ -2127,7 +2158,7 @@ function openPlanItemSheet(id, date) {
   if (id && !it) return;
   S.planEdit = { wk, id: id || null };
   const t = today(), d0 = it?.date || date || (t >= wk && t <= addDays(wk, 6) ? t : wk), kind = it?.kind || 'visit';
-  const clients = [...new Set(S.visits.map(v => v.client).filter(Boolean))].slice(0, 80);
+  const clients = clientNames().slice(0, 150);
   showSheet(`
   <div class="sheet-h"><b>${it ? 'تعديل بند' : 'بند جديد في الخطة'}</b><button class="icon-btn" data-act="closeSheet" aria-label="إغلاق">${ic('x')}</button></div>
   <form id="planForm" autocomplete="off" novalidate>
@@ -2219,7 +2250,7 @@ function openProbForm(id) {
   const p = id ? S.problems?.[id] : null;
   if (id && !p) return;
   S.probId = id || null;
-  const clients = [...new Set(S.visits.map(v => v.client).filter(Boolean))].slice(0, 80), cat = p?.cat || PCATS[0];
+  const clients = clientNames().slice(0, 150), cat = p?.cat || PCATS[0];
   showSheet(`
   <div class="sheet-h"><b>${p ? 'تعديل المشكلة' : 'مشكلة جديدة'}</b><button class="icon-btn" data-act="closeSheet" aria-label="إغلاق">${ic('x')}</button></div>
   <form id="probForm" autocomplete="off" novalidate>
@@ -2291,6 +2322,161 @@ function adminPlanProbHtml(u) {
   ${open.length ? '' : '<div class="row"><span class="mid"><small>مفيش مشاكل مفتوحة</small></span></div>'}</div>`;
 }
 
+/* ============ العملاء والموردين (CRM بسيط) ============ */
+// الزيارات هي المصدر: أي جهة اتسجّلت في مهمة بتظهر هنا لوحدها. وبيانات الجهة (التصنيف، الهاتف، العنوان، الملاحظات)
+// محفوظة في مستند واحد meta/clients — مفتاح كل جهة هو بصمة اسمها، فنفس الاسم بيطابق الزيارات دايماً.
+const CTYPES = { client: 'عميل', supplier: 'مورد' };
+const clientKey = n => {
+  const s = String(n || '').trim().replace(/\s+/g, ' ').toLowerCase();
+  let h = 5381; for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0;
+  return 'c' + (h >>> 0).toString(36) + s.length.toString(36);
+};
+const clientRec = n => (S.clients || {})[clientKey(n)] || null;
+const clientTypeOf = n => (clientRec(n)?.type === 'supplier' ? 'supplier' : 'client');
+function clientNames() {
+  const m = new Map();
+  S.visits.forEach(v => { const n = (v.client || '').trim(); if (n && !m.has(clientKey(n))) m.set(clientKey(n), n); });
+  Object.values(S.clients || {}).forEach(r => { if (r && r.name && !m.has(clientKey(r.name))) m.set(clientKey(r.name), r.name); });
+  return [...m.values()];
+}
+function saveClientRec(name, patch) {
+  const key = clientKey(name), old = (S.clients || {})[key] || {};
+  const rec = { ...old, ...patch, id: key, name: old.name || String(name).trim(), ts: old.ts || Date.now() };
+  S.clients = { ...S.clients, [key]: rec };
+  api.mergeMeta(S.user.uid, 'clients', { [key]: rec }).catch(e => toast('تعذر الحفظ: ' + (e.code || e.message)));
+  renderSoon();
+}
+function clientList() {
+  const g = new Map(), t = today();
+  const get = (key, name) => { if (!g.has(key)) g.set(key, { key, name, rec: (S.clients || {})[key] || null, vs: [] }); return g.get(key); };
+  S.visits.forEach(v => { const n = (v.client || '').trim(); if (n) get(clientKey(n), n).vs.push(v); });
+  Object.values(S.clients || {}).forEach(r => { if (r && r.name) get(clientKey(r.name), r.name); });
+  return [...g.values()].map(c => {
+    c.vs.sort((a, b) => ((b.date || '') + (b.time || '')).localeCompare((a.date || '') + (a.time || '')));
+    c.name = c.rec?.name || c.name;
+    c.type = c.rec?.type === 'supplier' ? 'supplier' : 'client';
+    c.last = c.vs[0] || null;
+    c.fu = c.vs.filter(v => v.followUp && !v.done).sort((a, b) => (a.followUp < b.followUp ? -1 : 1))[0] || null;
+    c.due = !!(c.fu && c.fu.followUp <= t);
+    return c;
+  });
+}
+// الأشخاص اللي اتقابلوا في زيارات الجهة دي (الأحدث أولاً، ورقم الهاتف بيتاخد من أي زيارة اتسجّل فيها)
+function clientPeople(c) {
+  const m = new Map();
+  const add = (p, dept) => {
+    const n = String(p.n || '').trim(); if (!n) return;
+    const k = n.toLowerCase(), o = m.get(k);
+    if (!o) m.set(k, { n, r: p.r || '', t: p.t || '', dept: dept || '' });
+    else { if (!o.t && p.t) o.t = p.t; if (!o.r && p.r) o.r = p.r; if (!o.dept && dept) o.dept = dept; }
+  };
+  c.vs.forEach(v => { vDepts(v).forEach(d => (d.people || []).forEach(p => add(p, d.name))); vPeople(v).forEach(p => add(p, '')); });
+  return [...m.values()];
+}
+const telHref = t => 'tel:' + String(t).replace(/[^\d+]/g, '');
+const phoneBtns = t => t ? `<a class="cbtn" href="${esc(telHref(t))}" aria-label="اتصال">${ic('phone', 16)}</a><a class="cbtn wa" href="https://wa.me/${waPhone(t)}" target="_blank" rel="noopener" aria-label="واتساب">${ic('send', 16)}</a>` : '';
+const cTypePill = t => `<span class="pill ${t === 'supplier' ? 'rs-quote' : 'rs-interested'}">${CTYPES[t]}</span>`;
+function setCType(k) {
+  const f = $('#visitForm'); if (!f) return;
+  f.querySelector('[name=ctype]').value = k;
+  $$('.ctypechips .chip', f).forEach(b => b.classList.toggle('on', b.dataset.k === k));
+}
+
+function clientRow(c) {
+  const bits = [c.type === 'supplier' ? 'مورد' : '', c.last ? dm(c.last.date) : 'لسه مفيش مهام', c.vs.length ? c.vs.length + ' مهمة' : ''];
+  return `<button class="row" data-act="cOpen" data-k="${esc(c.key)}">
+    <span class="ico ${c.type === 'supplier' ? 'rs-quote' : 'rs-interested'}">${ic('users', 20)}</span>
+    <span class="mid"><b>${esc(c.name)}</b><small>${esc(bits.filter(Boolean).join(' · '))}</small></span>
+    ${c.due ? `<span class="pill rs-later">متابعة ${dm(c.fu.followUp)}</span>` : c.last && resLabel(c.last) ? `<span class="pill rs-${c.last.result}">${esc(resLabel(c.last))}</span>` : ''}</button>`;
+}
+function clientsListHtml() {
+  const all = clientList(), q = S.cQ.trim().toLowerCase();
+  const hit = c => !q || c.name.toLowerCase().includes(q) || String(c.rec?.phone || '').includes(q)
+    || clientPeople(c).some(p => p.n.toLowerCase().includes(q) || String(p.t || '').includes(q));
+  const list = all.filter(c => (S.cF === 'all' || S.cF === c.type || (S.cF === 'due' && c.due)) && hit(c))
+    .sort((a, b) => (b.due - a.due) || (b.last?.date || '').localeCompare(a.last?.date || '') || a.name.localeCompare(b.name, 'ar'));
+  return list.length ? `<div class="list">${list.map(clientRow).join('')}</div>`
+    : `<div class="empty">${ic('users', 40)}<div>${all.length ? 'مفيش نتايج' : 'لسه مفيش عملاء — أي جهة تسجّلها في مهمة هتظهر هنا لوحدها، أو ضيف واحد بنفسك'}</div></div>`;
+}
+function clientsView() {
+  const all = clientList(), n = k => all.filter(c => c.type === k).length, due = all.filter(c => c.due).length;
+  return `
+  <button class="tile main" style="margin-top:6px" data-act="cAdd"><span class="ib">${ic('users', 26)}</span><span><b>عميل / مورد جديد</b><small>الاسم · الهاتف · التصنيف · ملاحظات</small></span></button>
+  <div class="seg" style="grid-template-columns:repeat(4,1fr);margin-top:12px">${[['all', `الكل (${all.length})`], ['client', `عملاء (${n('client')})`], ['supplier', `موردين (${n('supplier')})`], ['due', `متابعة (${due})`]].map(([k, l]) =>
+    `<button class="${S.cF === k ? 'on' : ''}" data-act="cF" data-f="${k}">${l}</button>`).join('')}</div>
+  <input class="inp" id="cSearch" type="search" style="margin-top:10px" placeholder="ابحث بالاسم أو الهاتف…" value="${esc(S.cQ)}" autocomplete="off">
+  <div id="cList" style="margin-top:10px">${clientsListHtml()}</div>
+  ${all.length ? `<button class="btn block" style="margin-top:12px" data-act="cXlsx">${ic('download', 20)} تصدير العملاء والموردين (Excel)</button>` : ''}`;
+}
+
+function openClientSheet(key) {
+  const c = clientList().find(x => x.key === key);
+  if (!c) return;
+  S.cKey = key;
+  const people = clientPeople(c), r = c.rec || {}, first = c.vs[c.vs.length - 1];
+  showSheet(`
+  <div class="sheet-h"><b>${esc(c.name)}</b><button class="icon-btn" data-act="closeSheet" aria-label="إغلاق">${ic('x')}</button></div>
+  <div class="reschips">${Object.entries(CTYPES).map(([k, l]) => `<button type="button" class="chip ${c.type === k ? 'on' : ''}" data-act="cSetType" data-t="${k}">${l}</button>`).join('')}</div>
+  ${r.phone ? `<div class="line"><span>هاتف الجهة</span><span class="cph"><bdi dir="ltr">${esc(r.phone)}</bdi>${phoneBtns(r.phone)}</span></div>` : ''}
+  ${r.addr ? `<div class="line"><span>العنوان</span><b>${esc(r.addr)}</b></div>` : ''}
+  <div class="line"><span>عدد المهام</span><b>${c.vs.length}</b></div>
+  ${c.last ? `<div class="line"><span>آخر تواصل</span><b>${dmy(c.last.date)}${resLabel(c.last) ? ' · ' + esc(resLabel(c.last)) : ''}</b></div>` : ''}
+  ${first && first !== c.last ? `<div class="line"><span>أول تعامل</span><b>${dmy(first.date)}</b></div>` : ''}
+  ${c.fu ? `<div class="line"><span>الخطوة الجاية</span><b ${c.due ? 'style="color:var(--bad)"' : ''}>${esc(c.fu.next || 'متابعة')} · ${dmy(c.fu.followUp)}${c.due ? ' (مستحقة)' : ''}</b></div>` : ''}
+  ${r.notes ? `<p class="pbdetail">${esc(r.notes)}</p>` : ''}
+  <div class="sec"><span>الأشخاص (${people.length})</span></div>
+  ${people.length ? `<div class="list">${people.map(p => `<div class="row"><span class="mid"><b>${esc(p.n)}</b><small>${esc([p.r, p.dept].filter(Boolean).join(' · ') || '—')}${p.t ? '' : ' · مفيش رقم'}</small></span>
+    ${p.t ? `<span class="cph"><bdi dir="ltr">${esc(p.t)}</bdi>${phoneBtns(p.t)}</span>` : ''}</div>`).join('')}</div>`
+    : '<div class="empty" style="padding:14px">لسه مفيش أشخاص — ضيفهم (واسمهم ورقمهم) من نموذج المهمة</div>'}
+  ${c.vs.length ? `<div class="sec"><span>آخر المهام</span></div><div class="list">${c.vs.slice(0, 6).map(v => visitRow(v, { date: true })).join('')}</div>` : ''}
+  <div class="sheet-actions">
+    <button class="btn pri block" data-act="cNew">${ic('pin', 20)} مهمة / زيارة جديدة</button>
+    <button class="btn block" data-act="cEdit">${ic('sliders', 20)} تعديل البيانات</button>
+    ${c.rec ? `<button class="btn danger block" data-act="cDel">${ic('trash', 18)} مسح بيانات العميل</button>` : ''}
+  </div>`);
+}
+function openClientForm(key) {
+  const c = key ? clientList().find(x => x.key === key) : null;
+  const r = c?.rec || {}, type = c?.type || (S.cF === 'supplier' ? 'supplier' : 'client'), locked = !!c;
+  S.cKey = key || '';
+  showSheet(`
+  <div class="sheet-h"><b>${c ? 'تعديل بيانات العميل' : 'عميل / مورد جديد'}</b><button class="icon-btn" data-act="closeSheet" aria-label="إغلاق">${ic('x')}</button></div>
+  <form id="clientForm" autocomplete="off" novalidate>
+    <div class="reschips ctform">${Object.entries(CTYPES).map(([k, l]) => `<button type="button" class="chip ${type === k ? 'on' : ''}" data-act="cFormType" data-k="${k}">${l}</button>`).join('')}</div>
+    <input type="hidden" name="type" value="${type}">
+    <label class="fld"><span>الاسم</span><input class="inp" name="name" value="${esc(c?.name || '')}" placeholder="مثلاً: مستشفى عين شمس الجامعي" ${locked ? 'readonly' : ''}></label>
+    ${locked ? '<p class="hint" style="margin:4px 2px 0">الاسم ثابت علشان مهامه القديمة تفضل مربوطة بيه.</p>' : ''}
+    <label class="fld"><span>هاتف الجهة (اختياري)</span><input class="inp" name="phone" type="tel" inputmode="tel" dir="ltr" value="${esc(r.phone || '')}" placeholder="01XXXXXXXXX"></label>
+    <label class="fld"><span>العنوان / المنطقة (اختياري)</span><input class="inp" name="addr" value="${esc(r.addr || '')}"></label>
+    <label class="fld"><span>ملاحظات</span><textarea class="inp" name="notes" rows="3" placeholder="أي معلومة تفيدك مع الجهة دي">${esc(r.notes || '')}</textarea></label>
+    <p class="hint">أرقام الأشخاص (مدير المشتريات…) بتتسجل من نموذج المهمة وبتظهر هنا تلقائي.</p>
+    <div class="sheet-actions"><button class="btn pri block" type="submit">حفظ</button></div>
+  </form>`);
+  if (!c) setTimeout(() => $('#clientForm [name=name]')?.focus(), 80);
+}
+function saveClientForm() {
+  const f = $('#clientForm'), g = n => (f.querySelector(`[name=${n}]`)?.value || '').trim();
+  const name = g('name');
+  if (!name) return toast('اكتب اسم العميل أو المورد');
+  saveClientRec(name, { type: g('type') === 'supplier' ? 'supplier' : 'client', phone: g('phone'), addr: g('addr'), notes: g('notes') });
+  requestClose(); toast('اتحفظ ✓');
+}
+async function clientsXlsx() {
+  try {
+    const all = clientList().sort((a, b) => a.type.localeCompare(b.type) || a.name.localeCompare(b.name, 'ar'));
+    const main = [['الاسم', 'التصنيف', 'هاتف الجهة', 'العنوان', 'عدد المهام', 'آخر تواصل', 'آخر نتيجة', 'الخطوة الجاية', 'موعد المتابعة', 'الأشخاص', 'ملاحظات']];
+    const ppl = [['الجهة', 'التصنيف', 'الاسم', 'الوظيفة', 'القسم', 'الهاتف']];
+    all.forEach(c => {
+      const p = clientPeople(c);
+      main.push([c.name, CTYPES[c.type], c.rec?.phone || '', c.rec?.addr || '', c.vs.length, c.last ? dmy(c.last.date) : '', c.last ? resLabel(c.last) : '',
+        c.fu?.next || '', c.fu ? dmy(c.fu.followUp) : '', p.map(x => x.n + (x.t ? ' ' + x.t : '')).join('، '), c.rec?.notes || '']);
+      p.forEach(x => ppl.push([c.name, CTYPES[c.type], x.n, x.r, x.dept, x.t]));
+    });
+    await xlsxDownload(`clients-${today()}.xlsx`, [['العملاء والموردين', main, [28, 10, 16, 22, 10, 12, 14, 24, 14, 40, 30]], ['الأشخاص', ppl, [28, 10, 20, 16, 18, 16]]]);
+    toast('اتحفظ ملف Excel ✓');
+  } catch (e) { toast('تعذر التصدير: ' + (e.message || e), null, 3500); }
+}
+
 /* ============ تشغيل ============ */
 let unsubs = [];
 const watchErr = e => {
@@ -2312,7 +2498,8 @@ function startWatchers(uid) {
     api.watchWork(w => { S.work = w; renderSoon(); }, e => console.warn('work', e)),
     api.watchDays(uid, list => { S.days = list; renderSoon(); }, e => console.warn('days', e)),
     api.watchMeta(uid, 'plans', d => { S.plans = d; renderSoon(); }, e => console.warn('plans', e)),
-    api.watchMeta(uid, 'problems', d => { S.problems = d; renderSoon(); }, e => console.warn('problems', e))
+    api.watchMeta(uid, 'problems', d => { S.problems = d; renderSoon(); }, e => console.warn('problems', e)),
+    api.watchMeta(uid, 'clients', d => { S.clients = d; renderSoon(); }, e => console.warn('clients', e))
   ];
 }
 function stopWatchers() {
@@ -2320,7 +2507,7 @@ function stopWatchers() {
   unsubs = []; S.entries = []; S.settings = {}; S.settlements = [];
   S.sync = { e: false, s: false, c: false, v: false }; S.visits = []; S.isAdmin = false; S.adminSel = null;
   S.work = {}; S.days = []; S.dayT = null; S.wk = null;
-  S.plans = {}; S.problems = {}; S.planWeek = ''; S.vPage = 'list'; S.vPlan = null;
+  S.plans = {}; S.problems = {}; S.planWeek = ''; S.vPage = 'list'; S.vPlan = null; S.clients = {}; S.cF = 'all'; S.cQ = ''; S.cKey = '';
   S.admin = { state: 'idle', users: [], at: 0, err: '' }; S.profSynced = false;
   S.rep = { state: 'idle', ym: '', users: [], at: 0, err: '' }; S.adminPage = 'home';
 }

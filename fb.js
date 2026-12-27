@@ -167,18 +167,19 @@ if (configured) {
     /* ---------- نسخة احتياطية ---------- */
     backupAll: async uid => {
       const mref = id => F.doc(db, 'users', uid, 'meta', id);
-      const [e, s, v, st, pl, pb] = await Promise.all([
+      const [e, s, v, st, pl, pb, cl] = await Promise.all([
         F.getDocs(col(uid, 'entries')), F.getDocs(col(uid, 'settlements')),
         F.getDocs(col(uid, 'visits')), F.getDoc(settingsRef(uid)),
-        F.getDoc(mref('plans')).catch(() => null), F.getDoc(mref('problems')).catch(() => null)
+        F.getDoc(mref('plans')).catch(() => null), F.getDoc(mref('problems')).catch(() => null), F.getDoc(mref('clients')).catch(() => null)
       ]);
       return { entries: e.docs.map(plain), settlements: s.docs.map(plain), visits: v.docs.map(plain), settings: st.exists() ? st.data() : {},
-        plans: pl && pl.exists() ? pl.data() : {}, problems: pb && pb.exists() ? pb.data() : {} };
+        plans: pl && pl.exists() ? pl.data() : {}, problems: pb && pb.exists() ? pb.data() : {}, clients: cl && cl.exists() ? cl.data() : {} };
     },
     // استرجاع: بيكتب بس المستندات الناقصة (الكشوف مش بترجع لأنها محمية)
-    restoreDocs: async (uid, entries, visits, plans, problems) => {
+    restoreDocs: async (uid, entries, visits, plans, problems, clients) => {
       if (plans && Object.keys(plans).length) await F.setDoc(F.doc(db, 'users', uid, 'meta', 'plans'), plans, { merge: true });
       if (problems && Object.keys(problems).length) await F.setDoc(F.doc(db, 'users', uid, 'meta', 'problems'), problems, { merge: true });
+      if (clients && Object.keys(clients).length) await F.setDoc(F.doc(db, 'users', uid, 'meta', 'clients'), clients, { merge: true });
       let batch = F.writeBatch(db), n = 0;
       const commits = [];
       const put = (c, x) => {
