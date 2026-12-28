@@ -1,7 +1,7 @@
 // عهدة كيم تيك — الإصدار 2
 import { configured, api } from './fb.js';
 
-const APP_V = '2.16.0';
+const APP_V = '2.17.0';
 const ADMIN_EMAILS = ['mahmoudabdelaalaboalsaoud@gmail.com']; // للعرض فقط — الحماية الفعلية في firestore.rules
 
 /* ============ أدوات صغيرة ============ */
@@ -93,7 +93,7 @@ const S = {
   isAdmin: false, adminSel: null, admin: { state: 'idle', users: [], at: 0, err: '' },
   installEvt: null, profSynced: false, work: {}, days: [], dayT: null, wk: null,
   vPage: 'list', plans: {}, problems: {}, planWeek: '', probF: 'open', vPlan: null, planEdit: null, probId: null,
-  clients: {}, cF: 'all', cQ: '', cKey: '',
+  clients: {}, cF: 'client', cQ: '', cKey: '',
   learned: {}, lrnLoaded: false, lrnQ: '', lrnId: ''
 };
 const cfgOf = s => ({ ...DEF, ...(s || {}) });
@@ -2402,27 +2402,34 @@ function setCType(k) {
   $$('.ctypechips .chip', f).forEach(b => b.classList.toggle('on', b.dataset.k === k));
 }
 
+// الصف في القائمة: الاسم بس — التفاصيل والمتابعات والتاريخ كله جوه صفحة الجهة لما تدوس عليها
+// صف في سجل الجهة: التاريخ والنوع + المهمات والنتيجة (من غير تكرار اسم الجهة)
+function histRow(v) {
+  const tk = vTasks(v).map(taskText).join('، '), r = resLabel(v);
+  const sub = [tk, r, v.note].filter(Boolean).join(' · ');
+  return `<button class="row hrow" data-act="vEdit" data-id="${esc(v.id)}"><span class="ico rs-${v.result || 'none'}">${ic('pin', 18)}</span>
+    <span class="mid"><b>${esc([dmy(v.date), v.time, kindOf(v) === 'visit' ? '' : kindLabel(v)].filter(Boolean).join(' · '))}</b>${sub ? `<small>${esc(sub)}</small>` : ''}</span></button>`;
+}
 function clientRow(c) {
-  const bits = [c.type === 'supplier' ? 'مورد' : '', c.last ? dm(c.last.date) : 'لسه مفيش مهام', c.vs.length ? c.vs.length + ' مهمة' : ''];
-  return `<button class="row" data-act="cOpen" data-k="${esc(c.key)}">
+  return `<button class="row crow" data-act="cOpen" data-k="${esc(c.key)}">
     <span class="ico ${c.type === 'supplier' ? 'rs-quote' : 'rs-interested'}">${ic('users', 20)}</span>
-    <span class="mid"><b>${esc(c.name)}</b><small>${esc(bits.filter(Boolean).join(' · '))}</small></span>
-    ${c.due ? `<span class="pill rs-later">متابعة ${dm(c.fu.followUp)}</span>` : c.last && resLabel(c.last) ? `<span class="pill rs-${c.last.result}">${esc(resLabel(c.last))}</span>` : ''}</button>`;
+    <span class="mid"><b>${esc(c.name)}</b></span>
+    <span class="flip" style="display:grid;opacity:.45">${ic('chev', 18)}</span></button>`;
 }
 function clientsListHtml() {
   const all = clientList(), q = S.cQ.trim().toLowerCase();
   const hit = c => !q || c.name.toLowerCase().includes(q) || String(c.rec?.phone || '').includes(q)
     || clientPeople(c).some(p => p.n.toLowerCase().includes(q) || String(p.t || '').includes(q));
-  const list = all.filter(c => (S.cF === 'all' || S.cF === c.type || (S.cF === 'due' && c.due)) && hit(c))
-    .sort((a, b) => (b.due - a.due) || (b.last?.date || '').localeCompare(a.last?.date || '') || a.name.localeCompare(b.name, 'ar'));
+  const sup = S.cF === 'supplier';
+  const list = all.filter(c => (c.type === 'supplier') === sup && hit(c)).sort((a, b) => a.name.localeCompare(b.name, 'ar'));
   return list.length ? `<div class="list">${list.map(clientRow).join('')}</div>`
-    : `<div class="empty">${ic('users', 40)}<div>${all.length ? 'مفيش نتايج' : 'لسه مفيش عملاء — أي جهة تسجّلها في مهمة هتظهر هنا لوحدها، أو ضيف واحد بنفسك'}</div></div>`;
+    : `<div class="empty">${ic('users', 40)}<div>${all.some(c => (c.type === 'supplier') === sup) ? 'مفيش نتايج' : `لسه مفيش ${sup ? 'موردين' : 'عملاء'} — أي جهة تسجّلها في مهمة هتظهر هنا لوحدها، أو ضيف واحد بنفسك`}</div></div>`;
 }
 function clientsView() {
-  const all = clientList(), n = k => all.filter(c => c.type === k).length, due = all.filter(c => c.due).length;
+  const all = clientList(), n = k => all.filter(c => c.type === k).length;
+  if (S.cF !== 'supplier') S.cF = 'client';
   return `
-  <button class="tile main" style="margin-top:6px" data-act="cAdd"><span class="ib">${ic('users', 26)}</span><span><b>عميل / مورد جديد</b><small>الاسم · الهاتف · التصنيف · ملاحظات</small></span></button>
-  <div class="seg" style="grid-template-columns:repeat(4,1fr);margin-top:12px">${[['all', `الكل (${all.length})`], ['client', `عملاء (${n('client')})`], ['supplier', `موردين (${n('supplier')})`], ['due', `متابعة (${due})`]].map(([k, l]) =>
+  <div class="seg" style="grid-template-columns:repeat(2,1fr);margin-top:6px">${[['client', `العملاء (${n('client')})`], ['supplier', `الموردين (${n('supplier')})`]].map(([k, l]) =>
     `<button class="${S.cF === k ? 'on' : ''}" data-act="cF" data-f="${k}">${l}</button>`).join('')}</div>
   <input class="inp" id="cSearch" type="search" style="margin-top:10px" placeholder="ابحث بالاسم أو الهاتف…" value="${esc(S.cQ)}" autocomplete="off">
   <div id="cList" style="margin-top:10px">${clientsListHtml()}</div>
@@ -2448,7 +2455,7 @@ function openClientSheet(key) {
   ${people.length ? `<div class="list">${people.map(p => `<div class="row"><span class="mid"><b>${esc(p.n)}</b><small>${esc([p.r, p.dept].filter(Boolean).join(' · ') || '—')}${p.t ? '' : ' · مفيش رقم'}</small></span>
     ${p.t ? `<span class="cph"><bdi dir="ltr">${esc(p.t)}</bdi>${phoneBtns(p.t)}</span>` : ''}</div>`).join('')}</div>`
     : '<div class="empty" style="padding:14px">لسه مفيش أشخاص — ضيفهم (واسمهم ورقمهم) من نموذج المهمة</div>'}
-  ${c.vs.length ? `<div class="sec"><span>آخر المهام</span></div><div class="list">${c.vs.slice(0, 6).map(v => visitRow(v, { date: true })).join('')}</div>` : ''}
+  ${c.vs.length ? `<div class="sec"><span>سجل المهام والزيارات (${c.vs.length})</span></div><div class="list">${c.vs.slice(0, 100).map(histRow).join('')}</div>` : ''}
   <div class="sheet-actions">
     <button class="btn pri block" data-act="cNew">${ic('pin', 20)} مهمة / زيارة جديدة</button>
     <button class="btn block" data-act="cEdit">${ic('sliders', 20)} تعديل البيانات</button>
@@ -2612,7 +2619,7 @@ function stopWatchers() {
   unsubs = []; S.entries = []; S.settings = {}; S.settlements = [];
   S.sync = { e: false, s: false, c: false, v: false }; S.visits = []; S.isAdmin = false; S.adminSel = null;
   S.work = {}; S.days = []; S.dayT = null; S.wk = null;
-  S.plans = {}; S.problems = {}; S.planWeek = ''; S.vPage = 'list'; S.vPlan = null; S.clients = {}; S.cF = 'all'; S.cQ = ''; S.cKey = '';
+  S.plans = {}; S.problems = {}; S.planWeek = ''; S.vPage = 'list'; S.vPlan = null; S.clients = {}; S.cF = 'client'; S.cQ = ''; S.cKey = '';
   S.learned = {}; S.lrnLoaded = false; S.lrnQ = ''; S.lrnId = ''; lrnMoved.clear();
   S.admin = { state: 'idle', users: [], at: 0, err: '' }; S.profSynced = false;
   S.rep = { state: 'idle', ym: '', users: [], at: 0, err: '' }; S.adminPage = 'home';

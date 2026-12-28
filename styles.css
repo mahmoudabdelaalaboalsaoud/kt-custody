@@ -422,3 +422,6 @@ textarea.inp{min-height:66px;resize:none}
 #cList .row .mid b,#lList .row .mid b{white-space:normal;overflow:visible;text-overflow:clip}
 #lList .row{align-items:flex-start;text-align:start}
 #lList .row .mid b{font-weight:600;line-height:1.5;display:block;white-space:pre-wrap}
+#cList .row.crow{min-height:56px;align-items:center}
+#cList .row.crow .mid b{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;white-space:normal;overflow:hidden;line-height:1.5;font-weight:600}
+.hrow .mid small{white-space:normal;overflow:visible;text-overflow:clip;line-height:1.5}

@@ -1,6 +1,6 @@
 // Service Worker — التطبيق يفتح فوراً وبدون إنترنت
 // ⚠ غيّر رقم النسخة تحت مع كل تحديث للملفات علشان الكاش يتجدد ويظهر تنبيه "نسخة جديدة"
-const V = 'kt-custody-v28';
+const V = 'kt-custody-v29';
 // كاش مكتبات فايربيس منفصل ومبيتمسحش مع تحديثات التطبيق (علشان يفضل يفتح أوفلاين بعد أي تحديث)
 const SDKC = 'kt-sdk-10.14.1';
 const SHELL = [
@@ -20,7 +20,12 @@ const SDK = ['firebase-app.js', 'firebase-auth.js', 'firebase-firestore.js'].map
 self.addEventListener('install', e => {
   e.waitUntil((async () => {
     const c = await caches.open(V);
-    await Promise.all(SHELL.map(async u => { const r = await fetch(u, { cache: 'reload' }); if (!r.ok) throw new Error(u); await c.put(u, await clean(r)); }));
+    // ملفات التشغيل الأساسية لازم تتخزن كلها (غير كده التثبيت يفشل ويتعاد)، والباقي (مكتبات التصدير والخطوط) بنحاول وما نفشلش بسببها
+    const must = u => !/\/(vendor|fonts|icons)\//.test(u);
+    await Promise.all(SHELL.map(async u => {
+      try { const r = await fetch(u, { cache: 'reload' }); if (!r.ok) throw new Error(u); await c.put(u, await clean(r)); }
+      catch (err) { if (must(u)) throw err; }
+    }));
     // مكتبات فايربيس: لو فشلت دلوقتي هتتخزن لما تتطلب أول مرة
     const sc = await caches.open(SDKC);
     await Promise.all(SDK.map(async u => { if (!(await sc.match(u))) await sc.add(u).catch(() => {}); }));
@@ -68,7 +73,9 @@ self.addEventListener('fetch', e => {
         return r;
       });
       const bg = net.catch(() => null);
-      const hit = nav ? ((await c.match('/')) || (await c.match('/index.html'))) : await c.match(req, { ignoreSearch: true });
+      // لو كاش النسخة الحالية فاضي لأي سبب نجرّب أي كاش تاني للتطبيق قبل ما نقول «مفيش نت»
+      const hit = nav ? ((await c.match('/')) || (await c.match('/index.html')) || (await caches.match('/')) || (await caches.match('/index.html')))
+        : ((await c.match(req, { ignoreSearch: true })) || (await caches.match(req, { ignoreSearch: true })));
       if (!hit) {
         const r = await bg;
         return r || (nav ? new Response(OFFLINE_HTML, { status: 503, headers: { 'Content-Type': 'text/html; charset=utf-8' } }) : Response.error());
