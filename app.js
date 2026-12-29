@@ -1,7 +1,7 @@
 // عهدة كيم تيك — الإصدار 2
 import { configured, api } from './fb.js';
 
-const APP_V = '2.17.0';
+const APP_V = '2.18.0';
 const ADMIN_EMAILS = ['mahmoudabdelaalaboalsaoud@gmail.com']; // للعرض فقط — الحماية الفعلية في firestore.rules
 
 /* ============ أدوات صغيرة ============ */
@@ -589,10 +589,23 @@ function vfRefresh() {
   const keep = {};   // اللي اتكتب في خانات الأشخاص ولسه ما اتضافش
   $$('.vdept').forEach(c => { keep[c.dataset.di] = ['n', 'r', 't'].map(k => c.querySelector(`[data-f=${k}]`).value); });
   const set = (id, h) => { const el = $('#' + id); if (el) el.innerHTML = h; };
-  const chip = (p, di, pi) => `<span class="vchip"><bdi>${esc(p.n)}</bdi>${p.r ? `<em>${esc(p.r)}</em>` : ''}${p.t ? `<em dir="ltr">${esc(p.t)}</em>` : ''}<button type="button" data-act="vfDelP" data-di="${di}" data-i="${pi}" aria-label="حذف">✕</button></span>`;
+  const ed = S.vfEdit;
+  const chip = (p, di, pi) => `<span class="vchip vedit ${ed && ed.di === di && ed.pi === pi ? 'on' : ''}" data-act="vfEditP" data-di="${di}" data-i="${pi}" title="اضغط للتعديل"><bdi>${esc(p.n)}</bdi>${p.r ? `<em>${esc(p.r)}</em>` : ''}${p.t ? `<em dir="ltr">${esc(p.t)}</em>` : ''}<button type="button" data-act="vfDelP" data-di="${di}" data-i="${pi}" aria-label="حذف">✕</button></span>`;
+  // لوحة تعديل شخص: الاسم والوظيفة والهاتف والقسم (ممكن تنقله لقسم تاني) — وتطبّق على باقي زيارات الجهة لو سيبت العلامة
+  const panel = di => {
+    if (!ed || ed.di !== di) return '';
+    const p = (di < 0 ? F.people : F.depts[di]?.people)?.[ed.pi]; if (!p) return '';
+    return `<div class="vpedit">
+      <input class="inp" data-pe="n" data-add="vfPeSave" value="${esc(p.n)}" placeholder="اسم الشخص">
+      <input class="inp" data-pe="r" data-add="vfPeSave" list="dl-roles" value="${esc(p.r || '')}" placeholder="الوظيفة">
+      <input class="inp" data-pe="t" data-add="vfPeSave" type="tel" inputmode="tel" dir="ltr" value="${esc(p.t || '')}" placeholder="رقم الهاتف (اختياري)">
+      <select class="inp" data-pe="d" aria-label="القسم"><option value="-1" ${di < 0 ? 'selected' : ''}>بدون قسم</option>${F.depts.map((d, i) => `<option value="${i}" ${i === di ? 'selected' : ''}>${esc(d.name)}</option>`).join('')}</select>
+      <label class="chk" style="margin:2px 0"><input type="checkbox" data-pe="all" checked><span>طبّق التعديل على باقي زيارات الجهة دي</span></label>
+      <div class="pair"><button type="button" class="btn pri sm" data-act="vfPeSave">حفظ التعديل</button><button type="button" class="btn sm" data-act="vfPeCancel">إلغاء</button></div></div>`;
+  };
   const card = (title, di, people, removable) => `<div class="vdept" data-di="${di}">
     <div class="vdh"><b>${esc(title)}</b>${removable ? `<button type="button" class="x" data-act="vfDelDept" data-i="${di}" aria-label="حذف القسم">✕</button>` : ''}</div>
-    <div class="vchips">${people.map((p, pi) => chip(p, di, pi)).join('')}</div>
+    <div class="vchips">${people.map((p, pi) => chip(p, di, pi)).join('')}</div>${panel(di)}
     <div class="vadd vadd3"><input class="inp" data-f="n" placeholder="اسم الشخص" data-add="vfAddPerson">
       <input class="inp" data-f="r" list="dl-roles" placeholder="الوظيفة" data-add="vfAddPerson">
       <input class="inp" data-f="t" type="tel" inputmode="tel" dir="ltr" placeholder="رقم الهاتف (اختياري)" data-add="vfAddPerson">
@@ -621,13 +634,54 @@ function vfFlush() {
   });
 }
 
+/* --- تعديل شخص عبر كل زيارات الجهة (الأشخاص في صفحة العملاء مأخوذين من الزيارات، فأي تعديل هنا بيظهر هناك) --- */
+// op = { from: 'الاسم الحالي', to: null (حذف) | { n, r, t, dept } } — dept: undefined يعني سيب القسم زي ما هو، '' بدون قسم، أو اسم قسم للنقل
+function personOp(cur, op) {
+  const key = String(op.from || '').trim().toLowerCase(); if (!key) return null;
+  const hit = p => String(p.n || '').trim().toLowerCase() === key;
+  const depts = cloneDepts(cur.depts), people = cur.people.map(p => ({ ...p }));
+  const loc = [];
+  depts.forEach(d => d.people.forEach(p => { if (hit(p)) loc.push(p); }));
+  people.forEach(p => { if (hit(p)) loc.push(p); });
+  if (!loc.length) return null;
+  if (!op.to) { depts.forEach(d => { d.people = d.people.filter(p => !hit(p)); }); return { depts, people: people.filter(p => !hit(p)) }; }
+  const np = { n: op.to.n, r: op.to.r || '' }; if (op.to.t) np.t = op.to.t;
+  if (op.to.dept === undefined) {
+    loc.forEach(p => { p.n = np.n; p.r = np.r; if (np.t) p.t = np.t; else delete p.t; });
+    return { depts, people };
+  }
+  depts.forEach(d => { d.people = d.people.filter(p => !hit(p)); });
+  const rest = people.filter(p => !hit(p));
+  if (op.to.dept === '') rest.push(np);
+  else { let d = depts.find(x => x.name === op.to.dept); if (!d) { d = { name: op.to.dept, people: [] }; depts.push(d); } d.people.push(np); }
+  return { depts, people: rest };
+}
+// بيطبّق قائمة تعديلات على زيارات الجهة (غير الزيارة الحالية) ويكتب اللي اتغيّر بس. بيرجّع عدد الزيارات اللي اتعدّلت
+function applyPersonOps(client, ops, skipId) {
+  if (!ops || !ops.length || !client) return 0;
+  const key = clientKey(client); let n = 0;
+  S.visits.filter(v => v.id !== skipId && clientKey(v.client) === key).forEach(v => {
+    let cur = { depts: cloneDepts(vDepts(v)), people: vPeople(v).map(p => ({ ...p })) }, changed = false;
+    ops.forEach(op => { const r = personOp(cur, op); if (r) { cur = r; changed = true; } });
+    if (!changed) return;
+    const { id, ...rest } = v, names = cur.depts.map(x => x.name);
+    const nv = { ...rest, depts: cur.depts, people: cur.people, places: names, place: names.join('، '), person: personStr(cur) };
+    S.visits = S.visits.map(x => x.id === id ? { id, ...nv } : x);
+    api.saveVisit(S.user.uid, id, nv).catch(e => toast('تعذر الحفظ: ' + (e.code || e.message)));
+    n++;
+  });
+  if (n) renderSoon();
+  return n;
+}
+
 function openVisitSheet(o = {}) {
   const v = o.id ? S.visits.find(x => x.id === o.id) : null;
   if (o.id && !v) return;
   S.editVisit = v ? v.id : null;
   S.vPlan = !v && o.plan ? o.plan : null;   // لو فاتح من بند في الخطة، بنعلّمه «تم» بعد الحفظ
   S.vGeo = v?.geo || o.geo || null;
-  S.vf = { depts: cloneDepts(vDepts(v || o)), tasks: vTasks(v || {}).map(t => ({ ...t })), people: vPeople(v || o).map(p => ({ ...p })) };
+  S.vf = { depts: cloneDepts(vDepts(v || o)), tasks: vTasks(v || {}).map(t => ({ ...t })), people: vPeople(v || o).map(p => ({ ...p })), ops: [] };
+  S.vfEdit = null;
   const d = {
     client: v?.client ?? o.client ?? '', result: v?.result ?? '', resultText: v?.resultText ?? '', note: v?.note ?? '', learn: v ? (S.learned['l' + v.id]?.text ?? v.pending ?? '') : '', next: v?.next ?? '', followUp: v?.followUp ?? '',
     date: v?.date || vSel(), time: v?.time || nowHM(), kind: v ? kindOf(v) : (KINDS[o.kind] ? o.kind : 'visit')
@@ -742,6 +796,8 @@ function saveVisit() {
   api.saveVisit(uid, id, { ...d, done: old?.done || false, ts: old?.ts || Date.now() })
     .catch(e => toast('تعذر الحفظ: ' + (e.code || e.message)));
   saveLearnFor(id, g('learn'), d);   // «اتعلمت» بتروح الدفتر الخاص بس — مش جوه مستند الزيارة
+  const nOps = applyPersonOps(d.client, F.ops, id);   // تعديلات الأشخاص اللي اتطبّقت على باقي زيارات الجهة
+  if (nOps) setTimeout(() => toast(`اتعدّل الشخص كمان في ${nOps} زيارة تانية للجهة دي ✓`, null, 3500), 900);
   if (!editing) { if (S.vPlan) markPlanDone(S.vPlan, id); else autoMatchPlan(d, id); }
   S.vPlan = null;
   requestClose();
@@ -1727,8 +1783,31 @@ const ACTIONS = {
     if (n.value.trim()) (di < 0 ? S.vf.people : S.vf.depts[di].people).push(t.value.trim() ? { n: n.value.trim(), r: r.value.trim(), t: t.value.trim() } : { n: n.value.trim(), r: r.value.trim() });
     n.value = ''; r.value = ''; t.value = ''; vfRefresh(); $(`.vdept[data-di="${di}"] [data-f=n]`)?.focus();
   },
-  vfDelP: el => { const di = +el.dataset.di; (di < 0 ? S.vf.people : S.vf.depts[di].people).splice(+el.dataset.i, 1); vfRefresh(); },
-  vfDelDept: el => { S.vf.depts.splice(+el.dataset.i, 1); vfRefresh(); },
+  vfDelP: el => { const di = +el.dataset.di; (di < 0 ? S.vf.people : S.vf.depts[di].people).splice(+el.dataset.i, 1); S.vfEdit = null; vfRefresh(); },
+  vfDelDept: el => { S.vf.depts.splice(+el.dataset.i, 1); S.vfEdit = null; vfRefresh(); },
+  vfEditP: el => {
+    const di = +el.dataset.di, pi = +el.dataset.i, E = S.vfEdit;
+    S.vfEdit = E && E.di === di && E.pi === pi ? null : { di, pi };
+    vfRefresh();
+    $('.vpedit [data-pe=n]')?.focus();
+  },
+  vfPeCancel: () => { S.vfEdit = null; vfRefresh(); },
+  vfPeSave: () => {
+    const F = S.vf, E = S.vfEdit, box = $('.vpedit'); if (!F || !E || !box) return;
+    const val = k => box.querySelector(`[data-pe=${k}]`);
+    const n = val('n').value.trim(); if (!n) return toast('اكتب اسم الشخص');
+    const r = val('r').value.trim(), t = val('t').value.trim(), nd = +val('d').value, all = val('all').checked;
+    const list = E.di < 0 ? F.people : F.depts[E.di]?.people, old = list?.[E.pi]; if (!old) return;
+    const np = t ? { n, r, t } : { n, r }, moved = nd !== E.di;
+    if (!moved) list[E.pi] = np;
+    else {
+      list.splice(E.pi, 1);
+      const to = nd < 0 ? F.people : F.depts[nd].people;
+      if (!to.some(x => x.n.trim().toLowerCase() === n.toLowerCase())) to.push(np);
+    }
+    if (all) F.ops.push({ from: old.n, to: { ...np, dept: moved ? (nd < 0 ? '' : F.depts[nd].name) : undefined } });
+    S.vfEdit = null; vfRefresh(); toast(all ? 'اتعدّل — وهيتطبّق على باقي زيارات الجهة بعد الحفظ' : 'اتعدّل ✓');
+  },
   // كل ضغطة بتضيف مهمة جديدة من النوع ده (ممكن تسليمين أو استلامين في نفس الزيارة) — والحذف من ✕ جنب المهمة
   vfKind: el => {
     S.vf.tasks.push({ k: el.dataset.k, note: '', done: false });
@@ -1820,6 +1899,8 @@ const ACTIONS = {
     requestClose(); renderSoon(); toast('اتمسحت ✓');
   },
   cXlsx: () => clientsXlsx(),
+  cpEdit: el => openPersonSheet(+el.dataset.i),
+  cpDel: () => deletePerson(),
   /* --- حاجات اتعلمتها (خاص) --- */
   lrnOpen: () => openLearnSheet(),
   lrnAdd: () => openLearnForm(''),
@@ -1988,6 +2069,7 @@ document.addEventListener('submit', ev => {
   else if (id === 'dayForm') saveDayForm();
   else if (id === 'clientForm') saveClientForm();
   else if (id === 'learnForm') saveLearnForm();
+  else if (id === 'personForm') savePersonForm();
   else if (id === 'planForm') savePlanForm();
   else if (id === 'probForm') saveProbForm();
   else if (id === 'probUpdForm') {
@@ -2452,8 +2534,8 @@ function openClientSheet(key) {
   ${c.fu ? `<div class="line"><span>الخطوة الجاية</span><b ${c.due ? 'style="color:var(--bad)"' : ''}>${esc(c.fu.next || 'متابعة')} · ${dmy(c.fu.followUp)}${c.due ? ' (مستحقة)' : ''}</b></div>` : ''}
   ${r.notes ? `<p class="pbdetail">${esc(r.notes)}</p>` : ''}
   <div class="sec"><span>الأشخاص (${people.length})</span></div>
-  ${people.length ? `<div class="list">${people.map(p => `<div class="row"><span class="mid"><b>${esc(p.n)}</b><small>${esc([p.r, p.dept].filter(Boolean).join(' · ') || '—')}${p.t ? '' : ' · مفيش رقم'}</small></span>
-    ${p.t ? `<span class="cph"><bdi dir="ltr">${esc(p.t)}</bdi>${phoneBtns(p.t)}</span>` : ''}</div>`).join('')}</div>`
+  ${people.length ? `<div class="list">${people.map((p, i) => `<div class="row"><span class="mid" data-act="cpEdit" data-i="${i}" style="cursor:pointer"><b>${esc(p.n)}</b><small>${esc([p.r, p.dept].filter(Boolean).join(' · ') || '—')}${p.t ? '' : ' · مفيش رقم'}</small></span>
+    ${p.t ? `<span class="cph"><bdi dir="ltr">${esc(p.t)}</bdi>${phoneBtns(p.t)}</span>` : ''}<button type="button" class="cbtn" data-act="cpEdit" data-i="${i}" aria-label="تعديل الشخص">${ic('sliders', 16)}</button></div>`).join('')}</div><p class="hint" style="margin:6px 2px 0">اضغط على الشخص لتعديل اسمه أو رقمه أو قسمه، أو لحذفه — بيتطبّق على كل زيارات الجهة دي.</p>`
     : '<div class="empty" style="padding:14px">لسه مفيش أشخاص — ضيفهم (واسمهم ورقمهم) من نموذج المهمة</div>'}
   ${c.vs.length ? `<div class="sec"><span>سجل المهام والزيارات (${c.vs.length})</span></div><div class="list">${c.vs.slice(0, 100).map(histRow).join('')}</div>` : ''}
   <div class="sheet-actions">
@@ -2487,6 +2569,46 @@ function saveClientForm() {
   if (!name) return toast('اكتب اسم العميل أو المورد');
   saveClientRec(name, { type: g('type') === 'supplier' ? 'supplier' : 'client', phone: g('phone'), addr: g('addr'), notes: g('notes') });
   requestClose(); toast('اتحفظ ✓');
+}
+/* --- تعديل شخص من صفحة الجهة: بيتطبّق على كل زيارات الجهة --- */
+function openPersonSheet(i) {
+  const c = clientList().find(x => x.key === S.cKey); if (!c) return;
+  const p = clientPeople(c)[i]; if (!p) return;
+  S.cPerson = { key: c.key, from: p.n, dept: p.dept || '' };
+  const depts = [...new Set(c.vs.flatMap(v => vDepts(v).map(d => d.name)))].filter(Boolean);
+  const cnt = c.vs.filter(v => personOp({ depts: cloneDepts(vDepts(v)), people: vPeople(v).map(x => ({ ...x })) }, { from: p.n, to: null })).length;
+  showSheet(`
+  <div class="sheet-h"><b>تعديل شخص — ${esc(c.name)}</b><button class="icon-btn" data-act="closeSheet" aria-label="إغلاق">${ic('x')}</button></div>
+  <form id="personForm" autocomplete="off" novalidate>
+    <label class="fld" style="margin-top:0"><span>الاسم</span><input class="inp" name="n" value="${esc(p.n)}"></label>
+    <label class="fld"><span>الوظيفة</span><input class="inp" name="r" list="dl-roles2" value="${esc(p.r || '')}"></label>
+    <label class="fld"><span>رقم الهاتف</span><input class="inp" name="t" type="tel" inputmode="tel" dir="ltr" value="${esc(p.t || '')}" placeholder="01XXXXXXXXX"></label>
+    <label class="fld"><span>القسم (سيبه فاضي = بدون قسم)</span><input class="inp" name="dept" list="dl-pdepts" value="${esc(p.dept || '')}" placeholder="مثلاً: المعمل المرجعي"></label>
+    <datalist id="dl-pdepts">${depts.map(d => `<option value="${esc(d)}">`).join('')}</datalist>
+    <datalist id="dl-roles2">${ROLES.map(d => `<option value="${esc(d)}">`).join('')}</datalist>
+    <p class="hint">التعديل هيتطبّق في ${cnt} زيارة من زيارات الجهة دي.</p>
+    <div class="sheet-actions">
+      <button class="btn pri block" type="submit">حفظ</button>
+      <button class="btn danger block" type="button" data-act="cpDel">${ic('trash', 18)} حذف الشخص من كل زيارات الجهة</button>
+      <button class="btn block" type="button" data-act="cOpen" data-k="${esc(c.key)}">رجوع</button>
+    </div>
+  </form>`);
+}
+function savePersonForm() {
+  const P = S.cPerson, f = $('#personForm'); if (!P || !f) return;
+  const g = n => (f.querySelector(`[name=${n}]`)?.value || '').trim();
+  const n = g('n'); if (!n) return toast('اكتب اسم الشخص');
+  const c = clientList().find(x => x.key === P.key); if (!c) return;
+  const dept = g('dept');
+  const cnt = applyPersonOps(c.name, [{ from: P.from, to: { n, r: g('r'), t: g('t'), dept: dept !== P.dept ? dept : undefined } }], null);
+  openClientSheet(P.key); toast(cnt ? `اتعدّل في ${cnt} زيارة ✓` : 'مفيش حاجة اتغيّرت');
+}
+function deletePerson() {
+  const P = S.cPerson; if (!P) return;
+  const c = clientList().find(x => x.key === P.key); if (!c) return;
+  if (!confirm(`تحذف «${P.from}» من كل زيارات «${c.name}»؟ الزيارات نفسها هتفضل زي ما هي.`)) return;
+  const cnt = applyPersonOps(c.name, [{ from: P.from, to: null }], null);
+  openClientSheet(P.key); toast(cnt ? `اتحذف من ${cnt} زيارة ✓` : 'مفيش حاجة اتغيّرت');
 }
 async function clientsXlsx() {
   try {
